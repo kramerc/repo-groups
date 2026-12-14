@@ -417,17 +417,6 @@ export function App() {
         />
       </div>
 
-      <div class="undo-bar" hidden={readOnly}>
-        <button
-          class="btn ghost small"
-          disabled={!state?.undoable}
-          title={state?.undoable ? `Undo: ${state.undoable.label} (Ctrl+Z)` : 'Nothing to undo'}
-          onClick={() => void actions.undo()}
-        >
-          ↶ Undo
-        </button>
-      </div>
-
       {toast && (
         <div class={`toast ${toast.error ? 'error' : ''}`} role="status">
           <span>{toast.text}</span>
