@@ -247,8 +247,9 @@ function Subgroups({ group }: { group: Group }) {
 }
 
 function Toolbar({ group, repos, options, setOptions, selection, setSelection, filterRef }: Props) {
-  const { actions } = useApp();
+  const { actions, model, readOnly } = useApp();
   const n = selection.size;
+  const undoable = model.state.undoable;
 
   return (
     <div class={`toolbar ${n ? 'has-selection' : ''}`}>
@@ -321,6 +322,16 @@ function Toolbar({ group, repos, options, setOptions, selection, setSelection, f
           </label>
           <span class="muted small push">{plural(repos.length, 'repo')}</span>
         </>
+      )}
+      {!readOnly && (
+        <button
+          class="btn ghost small"
+          disabled={!undoable}
+          title={undoable ? `Undo: ${undoable.label} (Ctrl+Z)` : 'Nothing to undo'}
+          onClick={() => void actions.undo()}
+        >
+          ↶ Undo
+        </button>
       )}
     </div>
   );
