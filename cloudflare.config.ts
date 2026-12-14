@@ -20,6 +20,8 @@ export default defineConfig({
       // `npm run setup:github`.
       GITHUB_APP_ID: bindings.secret(),
       GITHUB_APP_PRIVATE_KEY: bindings.secret(),
+      // Shared with the GitHub App's webhook settings; checks deliveries to /webhook.
+      GITHUB_WEBHOOK_SECRET: bindings.secret(),
       // Set GITHUB_API in the shell before `npm run dev` to point at a fake GitHub for tests.
       GITHUB_API: bindings.text(shellEnv('GITHUB_API') ?? 'https://api.github.com'),
       // Cloudflare Access, which guards /admin and /api/admin (filled in at deploy).
