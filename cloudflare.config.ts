@@ -1,9 +1,9 @@
 import { bindings, defineConfig, triggers } from 'cf/config';
 import * as entrypoint from './src/worker/index.ts' with { type: 'cf-worker' };
 
-// Placeholder used for local development. Step 3 (deploy) replaces it with the
-// real database ID from `cf d1 create`. The npm db:* scripts use the same ID.
-export const LOCAL_DB_ID = '2478a30d-9ec3-4d63-97f8-4750a82d2dce';
+// The D1 database on Cloudflare. Local development keeps its own copy, under the
+// same ID, in .cloudflare/state. The npm db:* scripts use the same ID.
+export const DB_ID = 'a90e658e-ba15-41f8-b4e6-271f20caa227';
 
 // This file is evaluated by Node, but type-checked with the Worker's types.
 const shellEnv = (name: string): string | undefined =>
@@ -15,7 +15,7 @@ export default defineConfig({
     compatibilityDate: '2026-11-01',
     entrypoint,
     env: {
-      DB: bindings.d1({ id: LOCAL_DB_ID, name: 'repo-groups' }),
+      DB: bindings.d1({ id: DB_ID, name: 'repo-groups' }),
       // The read-only GitHub App. Locally these come from .dev.vars, written by
       // `npm run setup:github`.
       GITHUB_APP_ID: bindings.secret(),
@@ -24,15 +24,15 @@ export default defineConfig({
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
       // Set GITHUB_API in the shell before `npm run dev` to point at a fake GitHub for tests.
       GITHUB_API: bindings.text(shellEnv('GITHUB_API') ?? 'https://api.github.com'),
-      // Cloudflare Access, which guards /admin and /api/admin (filled in at deploy).
-      // While empty, the admin API answers only on localhost.
-      ACCESS_TEAM_DOMAIN: bindings.text(shellEnv('ACCESS_TEAM_DOMAIN') ?? ''),
-      ACCESS_AUD: bindings.text(shellEnv('ACCESS_AUD') ?? ''),
+      // Cloudflare Access, which guards /admin and /api/admin. Set as secrets on the
+      // deployed Worker only; left unset locally, the admin API answers only on localhost.
+      ACCESS_TEAM_DOMAIN: bindings.secret(),
+      ACCESS_AUD: bindings.secret(),
     },
     // /admin is a page of the same single-page app.
     assets: { notFoundHandling: 'single-page-application' },
-    // Re-sync every 6 hours. Webhooks (step 3) will make changes show up sooner.
+    // Re-sync every 6 hours; GitHub webhooks to /webhook cover changes in between.
     triggers: [triggers.scheduled({ schedule: '0 */6 * * *' })],
-    // Step 3 (deploy): serve on its own subdomain, repos.kramerc.dev.
+    domains: ['repos.kramerc.dev'],
   },
 });
