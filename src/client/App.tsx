@@ -95,6 +95,15 @@ export function App() {
     if (id !== null && model.groupById.has(id)) location.replace(model.hrefOf(id));
   }, [model, route, group]);
 
+  // Page title, e.g. "Infra · kramerc’s repos" or "Admin · kramerc’s repos".
+  useEffect(() => {
+    if (!state) return;
+    const owner = state.owners[0];
+    const site = owner ? `${owner}’s repos` : 'Repos';
+    const page = group?.name ?? (route.kind === 'ungrouped' ? (readOnly ? 'Other' : 'Ungrouped') : null);
+    document.title = [page, readOnly ? null : 'Admin', site].filter(Boolean).join(' · ');
+  }, [state, group, route, readOnly]);
+
   useEffect(() => {
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
   }, [collapsed]);

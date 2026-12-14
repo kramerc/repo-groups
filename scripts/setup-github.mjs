@@ -4,7 +4,7 @@
 //
 // GitHub hands out keys in PKCS#1 format; Workers' WebCrypto needs PKCS#8, so the
 // key is converted here. The key is never printed. .dev.vars is gitignored.
-import { createPrivateKey } from 'node:crypto';
+import { createPrivateKey, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,11 @@ const set = { GITHUB_APP_ID: appId, GITHUB_APP_PRIVATE_KEY: der.toString('base64
 const lines = existsSync(varsPath) ? readFileSync(varsPath, 'utf8').split(/\r?\n/) : [];
 const kept = lines.filter((l) => l.trim() && !Object.keys(set).some((k) => l.startsWith(`${k}=`)));
 for (const [k, v] of Object.entries(set)) kept.push(`${k}="${v}"`);
+// The Worker declares these secrets too, so local dev needs a value for each.
+// A random webhook secret is enough locally; the Access settings stay empty,
+// which keeps the admin API answering only on localhost.
+const defaults = { GITHUB_WEBHOOK_SECRET: randomBytes(32).toString('hex'), ACCESS_TEAM_DOMAIN: '', ACCESS_AUD: '' };
+for (const [k, v] of Object.entries(defaults)) if (!kept.some((l) => l.startsWith(`${k}=`))) kept.push(`${k}="${v}"`);
 writeFileSync(varsPath, kept.join('\n') + '\n');
 
 console.log(`Saved the App ID and private key to .dev.vars (gitignored).`);
