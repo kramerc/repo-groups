@@ -16,7 +16,7 @@ export function Sidebar() {
         <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
           <path fill="currentColor" d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.6l1.5 1.5h5.9A1.5 1.5 0 0 1 15 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12.5z" />
         </svg>
-        {readOnly && owner ? `${owner}’s repos` : 'Repo groups'}
+        {owner ? `${owner}’s repos` : 'Repos'}
         {!readOnly && (
           <a class="brand-link" href="/" target="_blank" rel="noopener" title="Open the public page in a new tab">
             Public page ↗
