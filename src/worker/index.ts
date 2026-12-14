@@ -1,0 +1,527 @@
+import type { Context } from 'hono';
+import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { ChangeSummary, Group, Membership, Repo, RepoAction, State, SyncStatus } from '../shared/types';
+import { publicStatuses } from '../shared/visibility';
+import { isAuthorizedAdmin } from './access';
+import { githubConfig, syncRepos } from './github';
+import { handleWebhook } from './webhook';
+
+type Stmt = [sql: string, params: unknown[]];
+
+interface GroupRow {
+  id: number;
+  parent_id: number | null;
+  slug: string;
+  name: string;
+  description: string | null;
+  icon: string | null;
+  position: number;
+  public_hidden: number;
+}
+
+// Everything here is the admin API, mounted at /api/admin behind the sign-in
+// check at the bottom of this file, next to the public API.
+const app = new Hono<{ Bindings: Env }>();
+
+const onError = (err: Error, c: Context<{ Bindings: Env }>) => {
+  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  console.error(err);
+  return c.json({ error: 'Something went wrong on the server.' }, 500);
+};
+app.onError(onError);
+
+const fail = (status: 400 | 404 | 409, message: string) => new HTTPException(status, { message });
+
+// ---------------------------------------------------------------- helpers
+
+function slugify(name: string): string {
+  const slug = name
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return slug || 'group';
+}
+
+async function uniqueSlug(db: D1Database, parentId: number | null, base: string, exceptId = -1) {
+  const { results } = await db
+    .prepare('SELECT slug FROM groups WHERE coalesce(parent_id, 0) = coalesce(?, 0) AND id != ?')
+    .bind(parentId, exceptId)
+    .all<{ slug: string }>();
+  const taken = new Set(results.map((r) => r.slug));
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+async function getGroup(db: D1Database, id: number): Promise<GroupRow> {
+  const row = await db.prepare('SELECT * FROM groups WHERE id = ?').bind(id).first<GroupRow>();
+  if (!row) throw fail(404, 'That group no longer exists.');
+  return row;
+}
+
+/** IDs of a group and all of its descendants, parents before children. */
+async function subtree(db: D1Database, id: number): Promise<(GroupRow & { depth: number })[]> {
+  const { results } = await db
+    .prepare(
+      `WITH RECURSIVE sub(id, depth) AS (
+         SELECT id, 0 FROM groups WHERE id = ?
+         UNION ALL
+         SELECT g.id, sub.depth + 1 FROM groups g JOIN sub ON g.parent_id = sub.id
+       )
+       SELECT groups.*, sub.depth FROM groups JOIN sub USING (id) ORDER BY sub.depth`,
+    )
+    .bind(id)
+    .all<GroupRow & { depth: number }>();
+  return results;
+}
+
+const restoreGroup = (g: GroupRow): Stmt => [
+  'UPDATE groups SET parent_id = ?, slug = ?, name = ?, description = ?, icon = ?, position = ?, public_hidden = ? WHERE id = ?',
+  [g.parent_id, g.slug, g.name, g.description, g.icon, g.position, g.public_hidden, g.id],
+];
+
+// Lists are passed as one JSON parameter (D1 allows at most 100 bound parameters).
+const insertGroupsJson = (groups: GroupRow[]): Stmt => [
+  `INSERT INTO groups (id, parent_id, slug, name, description, icon, position, public_hidden)
+   SELECT value ->> '$.id', value ->> '$.parent_id', value ->> '$.slug', value ->> '$.name',
+          value ->> '$.description', value ->> '$.icon', value ->> '$.position', value ->> '$.public_hidden'
+   FROM json_each(?)`,
+  [
+    JSON.stringify(
+      groups.map(({ id, parent_id, slug, name, description, icon, position, public_hidden }) => ({
+        id, parent_id, slug, name, description, icon, position, public_hidden,
+      })),
+    ),
+  ],
+];
+
+interface MembershipRow {
+  group_id: number;
+  repo_node_id: string;
+  added_at: string;
+}
+
+const insertMembershipsJson = (rows: MembershipRow[]): Stmt => [
+  `INSERT OR IGNORE INTO memberships (group_id, repo_node_id, added_at)
+   SELECT value ->> '$.group_id', value ->> '$.repo_node_id', value ->> '$.added_at' FROM json_each(?)`,
+  [JSON.stringify(rows)],
+];
+
+const deleteMembershipsJson = (groupId: number, repoIds: string[]): Stmt => [
+  'DELETE FROM memberships WHERE group_id = ? AND repo_node_id IN (SELECT value FROM json_each(?))',
+  [groupId, JSON.stringify(repoIds)],
+];
+
+/** Apply a change and record how to reverse it, in one transaction. */
+async function commit(db: D1Database, label: string, mutations: Stmt[], undo: Stmt[]) {
+  const all: Stmt[] = [
+    ...mutations,
+    ['INSERT INTO changes (at, label, undo) VALUES (?, ?, ?)', [new Date().toISOString(), label, JSON.stringify(undo)]],
+  ];
+  await db.batch(all.map(([sql, params]) => db.prepare(sql).bind(...params)));
+}
+
+function plural(n: number, word: string) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+async function readJson<T>(req: { json: () => Promise<unknown> }): Promise<T> {
+  try {
+    return (await req.json()) as T;
+  } catch {
+    throw fail(400, 'Expected a JSON body.');
+  }
+}
+
+function idParam(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isInteger(id)) throw fail(400, 'Bad group id.');
+  return id;
+}
+
+// ---------------------------------------------------------------- state
+
+app.get('/state', async (c) => c.json(await loadState(c.env)));
+
+/** Everything, including private repos. Only ever sent to the admin view. */
+async function loadState(env: Env): Promise<State> {
+  const db = env.DB;
+  const [repos, groups, memberships, undoable, lastRun] = await db.batch([
+    db.prepare('SELECT * FROM repos WHERE gone_at IS NULL ORDER BY lower(owner), lower(name)'),
+    db.prepare('SELECT * FROM groups ORDER BY position'),
+    db.prepare('SELECT group_id, repo_node_id FROM memberships'),
+    db.prepare('SELECT id, at, label, undone FROM changes WHERE undone = 0 ORDER BY id DESC LIMIT 1'),
+    db.prepare('SELECT * FROM sync_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1'),
+  ]);
+
+  const sync = syncStatus(githubConfig(env) !== null, lastRun.results[0] as Record<string, any> | undefined);
+  const state: State = {
+    mode: 'admin',
+    owners: sync.last?.accounts.length
+      ? sync.last.accounts
+      : [...new Set((repos.results as Record<string, any>[]).map((r) => r.owner as string))],
+    repos: (repos.results as Record<string, any>[]).map(
+      (r): Repo => ({
+        id: r.node_id,
+        owner: r.owner,
+        name: r.name,
+        fullName: `${r.owner}/${r.name}`,
+        private: !!r.private,
+        archived: !!r.archived,
+        fork: !!r.fork,
+        description: r.description,
+        language: r.language,
+        topics: JSON.parse(r.topics || '[]'),
+        stars: r.stars,
+        pushedAt: r.pushed_at,
+        url: r.html_url,
+      }),
+    ),
+    groups: (groups.results as unknown as GroupRow[]).map(
+      (g): Group => ({
+        id: g.id,
+        parentId: g.parent_id,
+        slug: g.slug,
+        name: g.name,
+        description: g.description,
+        icon: g.icon,
+        position: g.position,
+        hidden: !!g.public_hidden,
+      }),
+    ),
+    memberships: (memberships.results as unknown as MembershipRow[]).map(
+      (m): Membership => ({ groupId: m.group_id, repoId: m.repo_node_id }),
+    ),
+    undoable: toSummary(undoable.results[0] as Record<string, any> | undefined),
+    sync,
+  };
+  return state;
+}
+
+/**
+ * What anyone may see: public repos only, and only groups that contain a public
+ * repo and aren't hidden. Filtering happens here, so private data never leaves
+ * the Worker on the public path.
+ */
+async function loadPublicState(env: Env): Promise<State> {
+  const s = await loadState(env);
+  const repos = s.repos.filter((r) => !r.private);
+  const isPublic = new Set(repos.map((r) => r.id));
+  const status = publicStatuses(s.groups, s.memberships, (id) => isPublic.has(id));
+  const groups = s.groups.filter((g) => status.get(g.id) === 'public').map((g) => ({ ...g, hidden: false }));
+  const groupIds = new Set(groups.map((g) => g.id));
+  return {
+    mode: 'public',
+    owners: s.owners,
+    repos,
+    groups,
+    memberships: s.memberships.filter((m) => groupIds.has(m.groupId) && isPublic.has(m.repoId)),
+    undoable: null,
+    sync: {
+      configured: false,
+      last: s.sync.last ? { at: s.sync.last.at, ok: true, repoCount: repos.length, accounts: [], goneCount: 0, error: null } : null,
+    },
+  };
+}
+
+function syncStatus(configured: boolean, row: Record<string, any> | undefined): SyncStatus {
+  return {
+    configured,
+    last: row
+      ? {
+          at: row.finished_at,
+          ok: !!row.ok,
+          repoCount: row.repo_count,
+          accounts: JSON.parse(row.accounts || '[]'),
+          goneCount: row.gone_count,
+          error: row.error,
+        }
+      : null,
+  };
+}
+
+app.post('/sync', async (c) => {
+  const cfg = githubConfig(c.env);
+  if (!cfg) throw fail(400, 'GitHub isn’t connected yet. Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY (see the README).');
+  return c.json(await syncRepos(c.env.DB, cfg, 'manual'));
+});
+
+function toSummary(row: Record<string, any> | undefined): ChangeSummary | null {
+  return row ? { id: row.id, at: row.at, label: row.label, undone: !!row.undone } : null;
+}
+
+app.get('/changes', async (c) => {
+  const { results } = await c.env.DB
+    .prepare('SELECT id, at, label, undone FROM changes ORDER BY id DESC LIMIT 50')
+    .all();
+  return c.json(results.map((r) => toSummary(r)));
+});
+
+// ---------------------------------------------------------------- groups
+
+app.post('/groups', async (c) => {
+  const db = c.env.DB;
+  const body = await readJson<{ name?: string; parentId?: number | null }>(c.req);
+  const name = body.name?.trim();
+  if (!name) throw fail(400, 'A group needs a name.');
+  const parentId = body.parentId ?? null;
+  if (parentId !== null) await getGroup(db, parentId);
+
+  const slug = await uniqueSlug(db, parentId, slugify(name));
+  const [{ next }, { pos }] = await Promise.all([
+    db.prepare('SELECT coalesce(max(id), 0) + 1 AS next FROM groups').first<{ next: number }>().then((r) => r!),
+    db
+      .prepare('SELECT coalesce(max(position), 0) + 1 AS pos FROM groups WHERE coalesce(parent_id, 0) = coalesce(?, 0)')
+      .bind(parentId)
+      .first<{ pos: number }>()
+      .then((r) => r!),
+  ]);
+
+  const group: GroupRow = { id: next, parent_id: parentId, slug, name, description: null, icon: null, position: pos, public_hidden: 0 };
+  await commit(db, `Create group “${name}”`, [insertGroupsJson([group])], [['DELETE FROM groups WHERE id = ?', [group.id]]]);
+  return c.json({ id: group.id }, 201);
+});
+
+app.patch('/groups/:id', async (c) => {
+  const db = c.env.DB;
+  const id = idParam(c.req.param('id'));
+  const old = await getGroup(db, id);
+  const body = await readJson<{ name?: string; description?: string | null; icon?: string | null; hidden?: boolean }>(c.req);
+
+  const next: GroupRow = { ...old };
+  if (body.name !== undefined) {
+    const name = body.name.trim();
+    if (!name) throw fail(400, 'A group needs a name.');
+    next.name = name;
+    if (name !== old.name) next.slug = await uniqueSlug(db, old.parent_id, slugify(name), id);
+  }
+  if (body.description !== undefined) next.description = body.description?.trim() || null;
+  if (body.icon !== undefined) next.icon = body.icon?.trim() || null;
+  if (body.hidden !== undefined) next.public_hidden = body.hidden ? 1 : 0;
+
+  const label =
+    next.name !== old.name
+      ? `Rename “${old.name}” to “${next.name}”`
+      : next.public_hidden !== old.public_hidden
+        ? `${next.public_hidden ? 'Hide' : 'Show'} “${old.name}” on the public page`
+        : `Edit “${old.name}”`;
+  await commit(db, label, [restoreGroup(next)], [restoreGroup(old)]);
+  return c.json({ ok: true });
+});
+
+app.post('/groups/:id/move', async (c) => {
+  const db = c.env.DB;
+  const id = idParam(c.req.param('id'));
+  const old = await getGroup(db, id);
+  const body = await readJson<{ parentId?: number | null; beforeId?: number | null }>(c.req);
+  const parentId = body.parentId ?? null;
+  const beforeId = body.beforeId ?? null;
+
+  if (parentId !== null) {
+    if ((await subtree(db, id)).some((g) => g.id === parentId)) {
+      throw fail(400, 'A group can’t go inside itself or one of its own subgroups.');
+    }
+    await getGroup(db, parentId);
+  }
+
+  const { results: siblings } = await db
+    .prepare('SELECT id, position FROM groups WHERE coalesce(parent_id, 0) = coalesce(?, 0) AND id != ? ORDER BY position')
+    .bind(parentId, id)
+    .all<{ id: number; position: number }>();
+
+  let position: number;
+  if (beforeId !== null) {
+    const idx = siblings.findIndex((s) => s.id === beforeId);
+    if (idx < 0) throw fail(400, 'Can’t place the group there.');
+    const prev = siblings[idx - 1];
+    position = prev ? (prev.position + siblings[idx].position) / 2 : siblings[idx].position - 1;
+  } else {
+    position = siblings.length ? siblings[siblings.length - 1].position + 1 : 1;
+  }
+
+  const slug = parentId === old.parent_id ? old.slug : await uniqueSlug(db, parentId, old.slug, id);
+  const next: GroupRow = { ...old, parent_id: parentId, position, slug };
+
+  let label = `Reorder “${old.name}”`;
+  if (parentId !== old.parent_id) {
+    const parentName = parentId === null ? 'the top level' : `“${(await getGroup(db, parentId)).name}”`;
+    label = `Move “${old.name}” into ${parentName}`;
+  }
+  await commit(db, label, [restoreGroup(next)], [restoreGroup(old)]);
+  return c.json({ ok: true });
+});
+
+app.delete('/groups/:id', async (c) => {
+  const db = c.env.DB;
+  const id = idParam(c.req.param('id'));
+  const groups = await subtree(db, id);
+  if (!groups.length) throw fail(404, 'That group no longer exists.');
+  const ids = JSON.stringify(groups.map((g) => g.id));
+
+  const { results: memberships } = await db
+    .prepare('SELECT group_id, repo_node_id, added_at FROM memberships WHERE group_id IN (SELECT value FROM json_each(?))')
+    .bind(ids)
+    .all<MembershipRow>();
+
+  const sub = groups.length - 1;
+  const label = `Delete “${groups[0].name}”${sub ? ` and ${plural(sub, 'subgroup')}` : ''}`;
+  await commit(
+    db,
+    label,
+    [
+      ['DELETE FROM memberships WHERE group_id IN (SELECT value FROM json_each(?))', [ids]],
+      ['DELETE FROM groups WHERE id = ?', [id]],
+    ],
+    [insertGroupsJson(groups), insertMembershipsJson(memberships)],
+  );
+  return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- repos in groups
+
+app.post('/memberships', async (c) => {
+  const db = c.env.DB;
+  const body = await readJson<RepoAction>(c.req);
+  const repoIds = [...new Set(Array.isArray(body.repoIds) ? body.repoIds.filter((r) => typeof r === 'string') : [])];
+  if (!repoIds.length) throw fail(400, 'No repos given.');
+  if (repoIds.length > 2000) throw fail(400, 'Too many repos at once.');
+
+  // Only repos we actually know about.
+  const { results: known } = await db
+    .prepare('SELECT node_id FROM repos WHERE node_id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(repoIds))
+    .all<{ node_id: string }>();
+  const ids = known.map((k) => k.node_id);
+  if (!ids.length) throw fail(400, 'None of those repos exist.');
+
+  const inGroup = async (groupId: number) => {
+    const { results } = await db
+      .prepare('SELECT group_id, repo_node_id, added_at FROM memberships WHERE group_id = ? AND repo_node_id IN (SELECT value FROM json_each(?))')
+      .bind(groupId, JSON.stringify(ids))
+      .all<MembershipRow>();
+    return results;
+  };
+
+  const now = new Date().toISOString();
+  const mutations: Stmt[] = [];
+  const undo: Stmt[] = [];
+  let label: string;
+
+  if (body.action === 'add' || body.action === 'move') {
+    const target = await getGroup(db, body.groupId);
+    if (body.action === 'move' && body.fromGroupId === body.groupId) throw fail(400, 'Those repos are already there.');
+    const already = new Set((await inGroup(target.id)).map((m) => m.repo_node_id));
+    const toAdd = ids.filter((r) => !already.has(r));
+    if (toAdd.length) {
+      mutations.push(insertMembershipsJson(toAdd.map((r) => ({ group_id: target.id, repo_node_id: r, added_at: now }))));
+      undo.push(deleteMembershipsJson(target.id, toAdd));
+    }
+    if (body.action === 'move') {
+      const source = await getGroup(db, body.fromGroupId);
+      const present = await inGroup(source.id);
+      if (present.length) {
+        mutations.push(deleteMembershipsJson(source.id, present.map((m) => m.repo_node_id)));
+        undo.push(insertMembershipsJson(present));
+      }
+      label = `Move ${plural(ids.length, 'repo')} from “${source.name}” to “${target.name}”`;
+    } else {
+      label = `Add ${plural(ids.length, 'repo')} to “${target.name}”`;
+    }
+  } else if (body.action === 'remove') {
+    const source = await getGroup(db, body.fromGroupId);
+    const present = await inGroup(source.id);
+    if (present.length) {
+      mutations.push(deleteMembershipsJson(source.id, present.map((m) => m.repo_node_id)));
+      undo.push(insertMembershipsJson(present));
+    }
+    label = `Remove ${plural(present.length, 'repo')} from “${source.name}”`;
+  } else {
+    throw fail(400, 'Unknown action.');
+  }
+
+  if (!mutations.length) return c.json({ ok: true, changed: false });
+  await commit(db, label, mutations, undo);
+  return c.json({ ok: true, changed: true });
+});
+
+// ---------------------------------------------------------------- undo
+
+app.post('/undo', async (c) => {
+  const db = c.env.DB;
+  const change = await db
+    .prepare('SELECT id, label, undo FROM changes WHERE undone = 0 ORDER BY id DESC LIMIT 1')
+    .first<{ id: number; label: string; undo: string }>();
+  if (!change) throw fail(409, 'Nothing to undo.');
+  const stmts = JSON.parse(change.undo) as Stmt[];
+  await db.batch([
+    ...stmts.map(([sql, params]) => db.prepare(sql).bind(...params)),
+    db.prepare('UPDATE changes SET undone = 1 WHERE id = ?').bind(change.id),
+  ]);
+  return c.json({ label: change.label });
+});
+
+// ---------------------------------------------------------------- routing
+
+const root = new Hono<{ Bindings: Env }>();
+root.onError(onError);
+
+// Anyone: the public page's data. Cached briefly at the edge and in browsers.
+root.get('/api/public/state', async (c) => {
+  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  const key = new Request(new URL('/api/public/state', c.req.url).toString());
+  const hit = await cache?.match(key);
+  if (hit) return hit;
+  const res = c.json(await loadPublicState(c.env), 200, { 'cache-control': 'public, max-age=60' });
+  if (cache) c.executionCtx.waitUntil(cache.put(key, res.clone()));
+  return res;
+});
+
+// GitHub: webhook deliveries, checked by signature (see webhook.ts).
+root.post('/webhook', async (c) => {
+  const secret = (c.env as unknown as Record<string, string | undefined>).GITHUB_WEBHOOK_SECRET;
+  const outcome = await handleWebhook(c.req.raw, secret);
+  if (outcome.status === 200 && outcome.sync) {
+    const cfg = githubConfig(c.env);
+    if (cfg) {
+      c.executionCtx.waitUntil(
+        syncRepos(c.env.DB, cfg, 'webhook').then(async (r) => {
+          if (!r.ok) console.error('Webhook sync failed:', r.error);
+          const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+          await cache?.delete(new URL('/api/public/state', c.req.url).toString());
+        }),
+      );
+    }
+  }
+  return c.json({ message: outcome.message }, outcome.status);
+});
+
+// You only: everything else. Cloudflare Access guards /admin and /api/admin,
+// and the Worker checks Access's signed token as well (see access.ts).
+root.use('/api/admin/*', async (c, next) => {
+  if (!(await isAuthorizedAdmin(c.req.raw, c.env))) {
+    return c.json({ error: 'Sign-in required.' }, 401);
+  }
+  await next();
+  // Any change (or sync) makes the cached public page stale.
+  if (c.req.method !== 'GET') {
+    const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+    c.executionCtx.waitUntil(cache?.delete(new URL('/api/public/state', c.req.url).toString()) ?? Promise.resolve());
+  }
+});
+root.route('/api/admin', app);
+
+export default {
+  fetch: root.fetch,
+  async scheduled(_controller, env, ctx) {
+    const cfg = githubConfig(env);
+    if (!cfg) return;
+    ctx.waitUntil(
+      syncRepos(env.DB, cfg, 'cron').then((r) => {
+        if (!r.ok) console.error('Scheduled sync failed:', r.error);
+      }),
+    );
+  },
+} satisfies ExportedHandler<Env>;

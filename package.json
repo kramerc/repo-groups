@@ -1,0 +1,30 @@
+{
+  "name": "repo-groups",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && cf deploy",
+    "typecheck": "tsc -b",
+    "cf-typegen": "cf workers types",
+    "db:migrate": "node scripts/db.mjs migrate",
+    "db:seed": "node scripts/db.mjs seed",
+    "db:reset": "node scripts/db.mjs reset",
+    "db:empty": "node scripts/db.mjs empty",
+    "setup:github": "node scripts/setup-github.mjs"
+  },
+  "dependencies": {
+    "hono": "^5.0.2",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.3",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.12",
+    "cf": "^1.1.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}
