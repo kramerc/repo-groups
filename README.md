@@ -70,6 +70,34 @@ A group shows on the public page as soon as it contains a public repo, directly
 or in a subgroup. To keep one off, open it in admin and tick **Hide from public
 page**; that hides its subgroups too.
 
+## Review apps
+
+Every pull request gets its own copy of the app at
+`https://pr-<number>.repos.kramerc.dev`, updated on each push (the workflow
+comments the link on the pull request). Each one:
+
+- is a [Worker Preview](https://developers.cloudflare.com/workers/previews/) of
+  `repo-groups`, so production is untouched;
+- has its own D1 database (`repo-groups-pr-<number>`), migrated and loaded with
+  `seed/seed.sql` once, so edits you make while reviewing survive later pushes;
+- has no GitHub App credentials, so it never sees your real repos, and no cron;
+- sits behind the Cloudflare Access app *Repo groups previews*
+  (`*.repos.kramerc.dev`, your email only), and the Worker checks that app's
+  token on `/api/admin` as it does in production.
+
+Closing or merging the pull request deletes the Preview and its database.
+
+The workflow (`.github/workflows/preview.yml`) needs two repository secrets:
+`CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`: an account API token with
+**Workers Scripts: Edit** and **D1: Edit**. Pull requests from forks are skipped.
+
+To do the same by hand (signed in with `npx cf auth login`):
+
+```powershell
+npm run review-app -- up my-test     # https://my-test.repos.kramerc.dev
+npm run review-app -- down my-test
+```
+
 ## Using it
 
 - **Drag a repo onto a group** in the sidebar to move it there from the group
@@ -99,6 +127,8 @@ across reloads and covers deleting a whole group tree.
 | `src/worker/index.ts` | API (Hono): state, groups, memberships, undo, sync |
 | `src/worker/github.ts` | GitHub App auth and repo sync |
 | `scripts/setup-github.mjs` | Saves the App ID and key to `.dev.vars` |
+| `scripts/review-app.mjs` | Creates and deletes pull request review apps |
+| `.github/workflows/preview.yml` | Runs it for each pull request |
 | `src/client/` | UI (Preact): sidebar tree, repo list, palette |
 | `src/shared/types.ts` | Types shared by both |
 
