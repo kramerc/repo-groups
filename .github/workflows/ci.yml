@@ -1,0 +1,28 @@
+# Checks every pull request, including ones from forks: type-checks and builds.
+# Needs no secrets, so it's safe to run on code from outside this repository.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      # "ci" mode: a build that needs no deployment settings (cloudflare.config.ts
+      # requires them only in "production" mode, which deploys use).
+      - name: Build
+        run: npx vite build --mode ci

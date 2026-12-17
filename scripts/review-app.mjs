@@ -1,12 +1,13 @@
 // Review apps: one Worker Preview per pull request, each with its own D1 database
 // loaded with the sample data from seed/.
 //
-//   node scripts/review-app.mjs up <name>     create or update pr-<n>.repos.kramerc.dev
+//   node scripts/review-app.mjs up <name>     create or update <name>.<APP_HOSTNAME>
 //   node scripts/review-app.mjs down <name>   delete the Preview and its database
 //
 // <name> is the Preview name, e.g. pr-12. The GitHub workflow in
 // .github/workflows/preview.yml runs this for every pull request; you can also
-// run it yourself (signed in with `npx cf auth login`).
+// run it yourself (signed in with `npx cf auth login`), with the settings from
+// .env (see .env.example).
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -16,8 +17,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const cfBin = join(dirname(require.resolve('cf/package.json')), 'bin', 'cf');
 
+try {
+  process.loadEnvFile(join(root, '.env'));
+} catch {
+  // No .env file: settings come from the environment.
+}
+
 const WORKER = 'repo-groups';
-const HOST = 'repos.kramerc.dev';
+// Previews are served at <name>.<APP_HOSTNAME>; cloudflare.config.ts requires it.
+const HOST = process.env.APP_HOSTNAME?.trim();
 
 function cf(args, { env, allowFail = false, inherit = false } = {}) {
   const r = spawnSync(process.execPath, [cfBin, ...args], {
@@ -42,6 +50,10 @@ function findDb(dbName) {
 }
 
 const [command, name] = process.argv.slice(2);
+if (command === 'up' && !HOST) {
+  console.error('Set APP_HOSTNAME in .env or the environment: previews are served at <name>.<APP_HOSTNAME>.');
+  process.exit(1);
+}
 if (!['up', 'down'].includes(command) || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name ?? '')) {
   console.error('Usage: node scripts/review-app.mjs up|down <name>   (name like pr-12)');
   process.exit(1);

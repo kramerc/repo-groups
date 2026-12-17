@@ -1,6 +1,12 @@
 # Production: every push to main migrates the production D1 database and deploys
-# the Worker to https://repos.kramerc.dev. Pull requests get review apps instead
-# (see preview.yml).
+# the Worker. Pull requests get review apps instead (see preview.yml).
+#
+# Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets and the
+# D1_DATABASE_ID and APP_HOSTNAME variables, set on the repository or on its
+# "production" environment. Without the secrets (as in a fork that doesn't
+# deploy) the job does nothing; with the secrets but a missing variable, it fails.
+# The very first deploy has to be done by hand (see the README), because it
+# creates the Worker with its secrets.
 name: Deploy
 
 on:
@@ -19,27 +25,49 @@ concurrency:
 env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  # Must match DB_ID in cloudflare.config.ts.
-  DB_ID: a90e658e-ba15-41f8-b4e6-271f20caa227
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://repos.kramerc.dev
+      url: ${{ vars.APP_HOSTNAME && format('https://{0}', vars.APP_HOSTNAME) || '' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - name: Check settings
+        id: settings
+        env:
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+          APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::No Cloudflare secrets in this repository, so there's nothing to deploy."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          db=$(echo "$D1_DATABASE_ID" | xargs)
+          host=$(echo "$APP_HOSTNAME" | xargs)
+          [ -n "$db" ] || { echo "::error::Set the D1_DATABASE_ID variable to the production D1 database ID."; exit 1; }
+          [ -n "$host" ] || { echo "::error::Set the APP_HOSTNAME variable to the app's custom domain."; exit 1; }
+          echo "D1_DATABASE_ID=$db" >> "$GITHUB_ENV"
+          echo "APP_HOSTNAME=$host" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/checkout@v5
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - if: steps.settings.outputs.enabled == 'true'
+        run: npm ci
       - name: Typecheck
-        run: npx cf workers types && npx tsc -b
+        if: steps.settings.outputs.enabled == 'true'
+        run: npm run typecheck
       # Before the deploy, so the new code never runs against an old schema.
       # Migrations must therefore keep working with the code that's still live.
       - name: Apply database migrations
-        run: npx cf d1 migrations apply "$DB_ID" --dir migrations
+        if: steps.settings.outputs.enabled == 'true'
+        run: npx cf d1 migrations apply "$D1_DATABASE_ID" --dir migrations
       - name: Build and deploy
+        if: steps.settings.outputs.enabled == 'true'
         run: npm run deploy

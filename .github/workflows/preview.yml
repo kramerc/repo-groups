@@ -1,7 +1,12 @@
 # Review apps: every pull request gets its own Worker Preview at
-# https://pr-<number>.repos.kramerc.dev, with its own D1 database loaded with the
-# sample data. Cloudflare Access ("Repo groups previews") guards *.repos.kramerc.dev.
+# https://pr-<number>.<APP_HOSTNAME>, with its own D1 database loaded with the
+# sample data. A Cloudflare Access app should guard *.<APP_HOSTNAME>; set the
+# PREVIEW_ACCESS_TEAM_DOMAIN and PREVIEW_ACCESS_AUD variables to it.
 # Closing or merging the pull request deletes both. See scripts/review-app.mjs.
+#
+# Needs the same secrets as deploy.yml, and the APP_HOSTNAME repository variable.
+# Without the secrets (as in a fork that doesn't deploy) it does nothing. Pull
+# requests from forks are skipped: GitHub doesn't give them the secrets.
 name: Review app
 
 on:
@@ -19,42 +24,82 @@ concurrency:
 env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  PREVIEW_ACCESS_TEAM_DOMAIN: ${{ vars.PREVIEW_ACCESS_TEAM_DOMAIN }}
+  PREVIEW_ACCESS_AUD: ${{ vars.PREVIEW_ACCESS_AUD }}
   PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
 
 jobs:
   deploy:
-    # Secrets aren't given to pull requests from forks; only build same-repo branches.
     if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - name: Check settings
+        id: settings
+        env:
+          APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::No Cloudflare secrets in this repository, so there's no review app."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          host=$(echo "$APP_HOSTNAME" | xargs)
+          [ -n "$host" ] || { echo "::error::Set the APP_HOSTNAME repository variable to the app's custom domain."; exit 1; }
+          echo "APP_HOSTNAME=$host" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/checkout@v5
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - if: steps.settings.outputs.enabled == 'true'
+        run: npm ci
       - name: Typecheck
-        run: npx cf workers types && npx tsc -b
+        if: steps.settings.outputs.enabled == 'true'
+        run: npm run typecheck
       - name: Create or update the review app
+        if: steps.settings.outputs.enabled == 'true'
         run: node scripts/review-app.mjs up "$PREVIEW_NAME"
       - name: Comment the link
+        if: steps.settings.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [ -n "$(echo "$PREVIEW_ACCESS_TEAM_DOMAIN" | xargs)" ] && [ -n "$(echo "$PREVIEW_ACCESS_AUD" | xargs)" ]; then
+            access="sample data, admin behind Cloudflare Access"
+          else
+            access="sample data; admin disabled, as no preview Access app is configured"
+          fi
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body \
-            "Review app: https://$PREVIEW_NAME.repos.kramerc.dev (sample data, behind Cloudflare Access). Updated for ${SHA:0:7}."
+            "Review app: https://$PREVIEW_NAME.$APP_HOSTNAME ($access). Updated for ${SHA:0:7}."
 
+  # Cleanup needs only the Cloudflare secrets, so previews are deleted even if the
+  # variables change while pull requests are open.
   cleanup:
     if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - name: Check secrets
+        id: settings
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/checkout@v5
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - if: steps.settings.outputs.enabled == 'true'
+        run: npm ci
       - name: Delete the review app and its database
+        if: steps.settings.outputs.enabled == 'true'
         run: node scripts/review-app.mjs down "$PREVIEW_NAME"
