@@ -13,7 +13,8 @@
     "db:seed": "node scripts/db.mjs seed",
     "db:reset": "node scripts/db.mjs reset",
     "db:empty": "node scripts/db.mjs empty",
-    "setup:github": "node scripts/setup-github.mjs"
+    "setup:github": "node scripts/setup-github.mjs",
+    "review-app": "node scripts/review-app.mjs"
   },
   "dependencies": {
     "hono": "^5.0.2",
