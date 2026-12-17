@@ -16,7 +16,7 @@ interface Jwk extends JsonWebKey {
 const keyCache = new Map<string, { keys: Map<string, CryptoKey>; fetchedAt: number }>();
 const KEY_TTL_MS = 60 * 60 * 1000;
 
-function b64urlDecode(s: string): Uint8Array {
+function b64urlDecode(s: string): Uint8Array<ArrayBuffer> {
   const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }

@@ -25,7 +25,8 @@ export const api = {
   moveGroup: (id: number, parentId: number | null, beforeId: number | null) =>
     call('POST', `/groups/${id}/move`, { parentId, beforeId }),
   deleteGroup: (id: number) => call('DELETE', `/groups/${id}`),
-  repos: (action: RepoAction) => call<{ changed: boolean }>('POST', '/memberships', action),
+  /** `count` is how many repos actually changed, which can be fewer than were sent. */
+  repos: (action: RepoAction) => call<{ changed: boolean; count: number }>('POST', '/memberships', action),
   undo: () => call<{ label: string }>('POST', '/undo'),
   sync: () =>
     call<{ ok: boolean; repoCount: number; accounts: string[]; goneCount: number; error: string | null }>('POST', '/sync'),

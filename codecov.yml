@@ -1,0 +1,18 @@
+# Codecov settings: https://docs.codecov.com/docs/codecov-yaml
+coverage:
+  status:
+    # Fail a pull request's check if total coverage drops by more than 1%,
+    # or if less than 80% of the lines it changes are covered.
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: 80%
+
+# Comment only when there's something to act on: total coverage drops, or the
+# pull request adds lines the tests don't cover. The checks run either way.
+comment:
+  layout: "condensed_header, diff, files"
+  require_changes: "coverage_drop OR uncovered_patch"

@@ -131,8 +131,9 @@ export function App() {
     }
   };
 
-  const describe = (a: RepoAction) => {
-    const n = plural(a.repoIds.length, 'repo');
+  /** The toast for a repo change; `count` is how many repos the server actually changed. */
+  const describe = (a: RepoAction, count: number) => {
+    const n = plural(count, 'repo');
     const name = (id: number) => `“${model?.groupById.get(id)?.name ?? 'group'}”`;
     if (a.action === 'add') return `Added ${n} to ${name(a.groupId)}`;
     if (a.action === 'move') return `Moved ${n} to ${name(a.groupId)}`;
@@ -150,14 +151,26 @@ export function App() {
     },
     deleteGroup: async (id) => {
       const g = model?.groupById.get(id);
-      if (model && g && currentGroupId !== null && model.isWithin(currentGroupId, id)) {
-        lastGroupId.current = null;
-        location.hash = g.parentId === null ? '#/' : model.hrefOf(g.parentId);
-      }
-      await run(() => api.deleteGroup(id), () => `Deleted “${g?.name}”`);
+      await run(
+        async () => {
+          const result = await api.deleteGroup(id);
+          // Leave the deleted group's page only once the server has deleted it, so a
+          // failed delete stays where it was. The route is read again here because the
+          // user may have moved on while the delete was pending.
+          // The delete button is only on a loaded group's page, so model and g are set.
+          const now = parseHash();
+          const open = now.kind === 'group' ? model!.findByPath(now.slugs) : undefined;
+          if (open && model!.isWithin(open.id, id)) {
+            lastGroupId.current = null;
+            location.hash = g!.parentId === null ? '#/' : model!.hrefOf(g!.parentId);
+          }
+          return result;
+        },
+        () => `Deleted “${g?.name}”`,
+      );
     },
     repos: async (a) => {
-      await run(() => api.repos(a), (r) => (r.changed ? describe(a) : null));
+      await run(() => api.repos(a), (r) => (r.changed ? describe(a, r.count) : null));
       setSelection(new Set());
     },
     undo: async () => {
@@ -188,112 +201,6 @@ export function App() {
         setSyncing(false);
       }
     },
-  };
-
-  // ------------------------------------------------------------ drag and drop
-
-  const canDrop = (p: DragPayload, t: DropTarget): boolean => {
-    if (!model) return false;
-    if (p.type === 'repos') {
-      if (t.kind === 'group') return p.fromGroupId !== t.id;
-      if (t.kind === 'ungrouped') return p.fromGroupId !== null;
-      return false;
-    }
-    if (t.kind === 'ungrouped') return false;
-    if (t.kind === 'root') return true;
-    return !model.isWithin(t.id, p.id);
-  };
-
-  const posFor = (e: DragEvent, p: DragPayload, allowReorder: boolean): DropPos => {
-    if (!allowReorder || p.type !== 'group') return 'into';
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const y = (e.clientY - r.top) / r.height;
-    return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'into';
-  };
-
-  const copying = (e: DragEvent) => e.ctrlKey || e.altKey || e.metaKey;
-
-  const drop = (p: DragPayload, t: DropTarget, pos: DropPos, copy: boolean) => {
-    if (!model) return;
-    if (p.type === 'repos') {
-      if (t.kind === 'group') {
-        void actions.repos(
-          p.fromGroupId !== null && !copy
-            ? { action: 'move', repoIds: p.ids, fromGroupId: p.fromGroupId, groupId: t.id }
-            : { action: 'add', repoIds: p.ids, groupId: t.id },
-        );
-      } else if (t.kind === 'ungrouped' && p.fromGroupId !== null) {
-        void actions.repos({ action: 'remove', repoIds: p.ids, fromGroupId: p.fromGroupId });
-      }
-      return;
-    }
-    if (t.kind === 'root') return void actions.moveGroup(p.id, null, null);
-    if (t.kind !== 'group') return;
-    if (pos === 'into') return void actions.moveGroup(p.id, t.id, null);
-    const target = model.groupById.get(t.id)!;
-    const siblings = model.children(target.parentId).filter((g) => g.id !== p.id);
-    const i = siblings.findIndex((g) => g.id === t.id);
-    const beforeId = pos === 'before' ? t.id : siblings[i + 1]?.id ?? null;
-    void actions.moveGroup(p.id, target.parentId, beforeId);
-  };
-
-  const beginDrag = (e: DragEvent, payload: DragPayload) => {
-    e.stopPropagation();
-    dragRef.current = payload;
-    setDragging(payload);
-    const dt = e.dataTransfer!;
-    dt.effectAllowed = 'copyMove';
-    if (payload.type === 'repos') {
-      dt.setData('text/plain', payload.ids.map((id) => model?.repoById.get(id)?.fullName).join('\n'));
-      if (payload.ids.length > 1) {
-        const ghost = document.createElement('div');
-        ghost.className = 'drag-ghost';
-        ghost.textContent = plural(payload.ids.length, 'repo');
-        document.body.appendChild(ghost);
-        dt.setDragImage(ghost, 12, 12);
-        setTimeout(() => ghost.remove());
-      }
-    } else {
-      dt.setData('text/plain', model?.pathLabel(payload.id) ?? '');
-    }
-  };
-
-  const endDrag = () => {
-    dragRef.current = null;
-    setDragging(null);
-    setDropHint(null);
-  };
-
-  const noDrop = { onDragOver() {}, onDragLeave() {}, onDrop() {} };
-  const dropProps: AppContext['dropProps'] = (target, allowReorder = false) => {
-    if (readOnly) return noDrop;
-    const key = dropKey(target);
-    return {
-      onDragOver: (e) => {
-        const p = dragRef.current;
-        if (!p || !canDrop(p, target)) return;
-        const pos = posFor(e, p, allowReorder);
-        e.preventDefault();
-        e.stopPropagation();
-        const move = (p.type === 'repos' && p.fromGroupId !== null && !copying(e)) || p.type === 'group' || target.kind === 'ungrouped';
-        e.dataTransfer!.dropEffect = move ? 'move' : 'copy';
-        setDropHint((h) => (h?.key === key && h.pos === pos ? h : { key, pos }));
-      },
-      onDragLeave: (e) => {
-        const to = e.relatedTarget as Node | null;
-        if (to && (e.currentTarget as Node).contains(to)) return;
-        setDropHint((h) => (h?.key === key ? null : h));
-      },
-      onDrop: (e) => {
-        const p = dragRef.current;
-        if (!p || !canDrop(p, target)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const pos = posFor(e, p, allowReorder);
-        endDrag();
-        drop(p, target, pos, copying(e));
-      },
-    };
   };
 
   // ------------------------------------------------------------ visible repos
@@ -385,6 +292,114 @@ export function App() {
       </div>
     );
   }
+
+  // ------------------------------------------------------------ drag and drop
+
+  // Below the loading screen's return, so these only exist once the model has loaded.
+
+  const canDrop = (p: DragPayload, t: DropTarget): boolean => {
+    if (p.type === 'repos') {
+      if (t.kind === 'group') return p.fromGroupId !== t.id;
+      if (t.kind === 'ungrouped') return p.fromGroupId !== null;
+      return false;
+    }
+    if (t.kind === 'ungrouped') return false;
+    if (t.kind === 'root') return true;
+    return !model.isWithin(t.id, p.id);
+  };
+
+  const posFor = (e: DragEvent, p: DragPayload, allowReorder: boolean): DropPos => {
+    if (!allowReorder || p.type !== 'group') return 'into';
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const y = (e.clientY - r.top) / r.height;
+    return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'into';
+  };
+
+  const copying = (e: DragEvent) => e.ctrlKey || e.altKey || e.metaKey;
+
+  /** Only called for drops that canDrop allows. */
+  const drop = (p: DragPayload, t: DropTarget, pos: DropPos, copy: boolean) => {
+    if (p.type === 'repos') {
+      if (t.kind === 'group') {
+        void actions.repos(
+          p.fromGroupId !== null && !copy
+            ? { action: 'move', repoIds: p.ids, fromGroupId: p.fromGroupId, groupId: t.id }
+            : { action: 'add', repoIds: p.ids, groupId: t.id },
+        );
+      } else {
+        // Ungrouped: canDrop allows it only for repos dragged out of a group.
+        void actions.repos({ action: 'remove', repoIds: p.ids, fromGroupId: p.fromGroupId! });
+      }
+      return;
+    }
+    // The root: canDrop never lets a group onto Ungrouped.
+    if (t.kind !== 'group') return void actions.moveGroup(p.id, null, null);
+    if (pos === 'into') return void actions.moveGroup(p.id, t.id, null);
+    const target = model.groupById.get(t.id)!;
+    const siblings = model.children(target.parentId).filter((g) => g.id !== p.id);
+    const i = siblings.findIndex((g) => g.id === t.id);
+    const beforeId = pos === 'before' ? t.id : siblings[i + 1]?.id ?? null;
+    void actions.moveGroup(p.id, target.parentId, beforeId);
+  };
+
+  const beginDrag = (e: DragEvent, payload: DragPayload) => {
+    e.stopPropagation();
+    dragRef.current = payload;
+    setDragging(payload);
+    const dt = e.dataTransfer!;
+    dt.effectAllowed = 'copyMove';
+    if (payload.type === 'repos') {
+      dt.setData('text/plain', payload.ids.map((id) => model.repoById.get(id)?.fullName).join('\n'));
+      if (payload.ids.length > 1) {
+        const ghost = document.createElement('div');
+        ghost.className = 'drag-ghost';
+        ghost.textContent = plural(payload.ids.length, 'repo');
+        document.body.appendChild(ghost);
+        dt.setDragImage(ghost, 12, 12);
+        setTimeout(() => ghost.remove());
+      }
+    } else {
+      dt.setData('text/plain', model.pathLabel(payload.id));
+    }
+  };
+
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(null);
+    setDropHint(null);
+  };
+
+  const noDrop = { onDragOver() {}, onDragLeave() {}, onDrop() {} };
+  const dropProps: AppContext['dropProps'] = (target, allowReorder = false) => {
+    if (readOnly) return noDrop;
+    const key = dropKey(target);
+    return {
+      onDragOver: (e) => {
+        const p = dragRef.current;
+        if (!p || !canDrop(p, target)) return;
+        const pos = posFor(e, p, allowReorder);
+        e.preventDefault();
+        e.stopPropagation();
+        const move = (p.type === 'repos' && p.fromGroupId !== null && !copying(e)) || p.type === 'group' || target.kind === 'ungrouped';
+        e.dataTransfer!.dropEffect = move ? 'move' : 'copy';
+        setDropHint((h) => (h?.key === key && h.pos === pos ? h : { key, pos }));
+      },
+      onDragLeave: (e) => {
+        const to = e.relatedTarget as Node | null;
+        if (to && (e.currentTarget as Node).contains(to)) return;
+        setDropHint((h) => (h?.key === key ? null : h));
+      },
+      onDrop: (e) => {
+        const p = dragRef.current;
+        if (!p || !canDrop(p, target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const pos = posFor(e, p, allowReorder);
+        endDrag();
+        drop(p, target, pos, copying(e));
+      },
+    };
+  };
 
   const ctx: AppContext = {
     model,
