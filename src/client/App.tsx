@@ -37,6 +37,7 @@ export function App() {
   const [dragging, setDragging] = useState<DragPayload | null>(null);
   const [dropHint, setDropHint] = useState<{ key: string; pos: DropPos } | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<number>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]'));
@@ -79,6 +80,7 @@ export function App() {
     const onHash = () => {
       setRoute(parseHash());
       setSelection(new Set());
+      setNavOpen(false);
     };
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
@@ -332,6 +334,10 @@ export function App() {
         setPalette((p) => (p ? null : 'go'));
         return;
       }
+      if (navOpen && e.key === 'Escape') {
+        setNavOpen(false);
+        return;
+      }
       if (palette || isTyping(e.target)) return;
       if (readOnly) {
         if (!mod && e.key === '/') {
@@ -404,8 +410,23 @@ export function App() {
 
   return (
     <AppCtx.Provider value={ctx}>
-      <div class={`app ${dragging ? 'is-dragging' : ''}`}>
-        <Sidebar />
+      <div class={`app ${dragging ? 'is-dragging' : ''} ${navOpen ? 'nav-open' : ''}`}>
+        <header class="topbar">
+          <button
+            class="menu-btn"
+            aria-label="Show groups"
+            aria-expanded={navOpen}
+            aria-controls="sidebar"
+            onClick={() => setNavOpen(true)}
+          >
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+              <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+          <span class="topbar-title">{model.state.owners[0] ? `${model.state.owners[0]}’s repos` : 'Repos'}</span>
+        </header>
+        <Sidebar onClose={() => setNavOpen(false)} />
+        <div class="nav-backdrop" aria-hidden="true" onClick={() => setNavOpen(false)} />
         <MainView
           group={group}
           repos={repos}

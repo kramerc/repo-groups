@@ -54,7 +54,9 @@ kbd {
 .small { font-size: 12px; }
 .push { margin-left: auto; }
 
-.app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; }
+/* dvh, not vh: on mobile Safari 100vh is taller than the visible area, which
+   makes the page itself scroll and traps the inner sidebar/main scrollers. */
+.app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; height: 100dvh; }
 
 /* ------------------------------------------------------------ sidebar */
 
@@ -126,11 +128,16 @@ kbd {
   transition: opacity 0.15s;
 }
 .public-foot .admin-link:hover, .public-foot .admin-link:focus-visible { opacity: 1; background: var(--hover); }
+.brand-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand > svg { flex: none; }
 .brand-link {
+  flex: none; white-space: nowrap;
   margin-left: auto; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none;
   padding: 2px 6px; border-radius: 5px;
 }
 .brand-link:hover { background: var(--hover); color: var(--text); }
+.nav-close { display: none; flex: none; margin-left: auto; color: var(--muted); font-size: 14px; }
+.brand-link + .nav-close { margin-left: 4px; }
 .node .label.not-public { opacity: 0.6; }
 .vis-icon { display: inline-flex; color: var(--muted); }
 .static-icon { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; font-size: 24px; }
@@ -316,11 +323,48 @@ select { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; 
 .palette-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .palette-list li.active { background: var(--accent-soft); color: var(--accent-text); }
 
-.loading { display: grid; place-items: center; height: 100vh; gap: 12px; align-content: center; }
+.loading { display: grid; place-items: center; height: 100vh; height: 100dvh; gap: 12px; align-content: center; }
+
+/* ------------------------------------------------------------ mobile */
+
+.topbar, .nav-backdrop { display: none; }
 
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; }
-  .sidebar { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--border); }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .topbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+    font-weight: 650; color: var(--accent-text);
+  }
+  .topbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu-btn {
+    all: unset; cursor: pointer; width: 36px; height: 36px; border-radius: 6px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center; color: var(--text);
+  }
+  .menu-btn:hover, .menu-btn:focus-visible { background: var(--hover); }
+
+  /* The sidebar becomes a drawer that slides in from the left. */
+  .sidebar {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 25;
+    width: min(320px, 85vw); padding-bottom: 24px;
+    box-shadow: var(--shadow);
+    transform: translateX(-100%); visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
+  }
+  .nav-open .sidebar { transform: none; visibility: visible; transition: transform 0.2s ease; }
+  .nav-close { display: inline-flex; width: 32px; height: 32px; }
+  /* Name and close button on the first line, the Public page link under the name. */
+  .brand { flex-wrap: wrap; row-gap: 0; }
+  .brand .nav-close { order: 1; margin-left: auto; margin-right: -8px; }
+  .brand::after { content: ''; order: 2; flex-basis: 100%; }
+  .brand-link { order: 3; margin: 0 0 0 20px; }
+  .nav-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 24; background: rgb(0 0 0 / 0.3);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  .nav-open .nav-backdrop { opacity: 1; pointer-events: auto; }
+
   .main { padding: 16px; }
+  .toolbar { top: -16px; }
   .repo-groups { display: none; }
 }
