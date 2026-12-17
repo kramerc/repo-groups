@@ -4,7 +4,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/preact';
 import { describe, expect, it, vi } from 'vitest';
 import { createDb } from '../helpers/d1';
-import { dataTransfer, drag, flush, mutations, renderApp } from './setup';
+import { dataTransfer, drag, flush, go, mutations, renderApp } from './setup';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Groups' }));
 const node = (name: string) => sidebar().getByText(name).closest('a')!;
@@ -65,6 +65,25 @@ describe('changes the server refuses or trims', () => {
     expect(location.hash).toBe('#/g/personal/homelab');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Homelab');
     expect(db.query('SELECT id FROM groups WHERE id = 7')).toHaveLength(1);
+  });
+
+  it.each(['#/g/open-source', '#/all'])('stays on %s if the user moves there while a delete is pending', async (hash) => {
+    const { db, fetchMock } = await renderApp({ hash: '#/g/personal/homelab' });
+    const real = fetchMock.getMockImplementation()!;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'DELETE') await held;
+      return real(input, init);
+    });
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete group' }));
+    await go(hash);
+    release();
+    expect((await toast()).textContent).toContain('Deleted “Homelab”');
+    await flush();
+    expect(location.hash).toBe(hash);
+    expect(db.query('SELECT id FROM groups WHERE id = 7')).toHaveLength(0);
   });
 
   it('counts only the repos that were actually added', async () => {

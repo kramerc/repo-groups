@@ -155,12 +155,14 @@ export function App() {
         async () => {
           const result = await api.deleteGroup(id);
           // Leave the deleted group's page only once the server has deleted it, so a
-          // failed delete stays where it was. Only the open group's page can delete a
-          // group, so this is always true today.
-          /* v8 ignore else -- @preserve */
-          if (model && g && currentGroupId !== null && model.isWithin(currentGroupId, id)) {
+          // failed delete stays where it was. The route is read again here because the
+          // user may have moved on while the delete was pending.
+          // The delete button is only on a loaded group's page, so model and g are set.
+          const now = parseHash();
+          const open = now.kind === 'group' ? model!.findByPath(now.slugs) : undefined;
+          if (open && model!.isWithin(open.id, id)) {
             lastGroupId.current = null;
-            location.hash = g.parentId === null ? '#/' : model.hrefOf(g.parentId);
+            location.hash = g!.parentId === null ? '#/' : model!.hrefOf(g!.parentId);
           }
           return result;
         },

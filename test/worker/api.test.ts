@@ -318,6 +318,15 @@ describe('POST /api/admin/groups/:id/move', () => {
     expect(db.query('SELECT * FROM changes')).toEqual([]);
   });
 
+  it('leaves the siblings alone when a renumbering move is refused', async () => {
+    db.exec(`UPDATE groups SET position = 1 WHERE id = 1; UPDATE groups SET position = ${1 + Number.EPSILON} WHERE id = 6`);
+    const before = db.query('SELECT id, position FROM groups ORDER BY id');
+    meanwhile('DELETE FROM groups WHERE id = 9');
+    expect(await w.admin.post('/groups/9/move', { parentId: null, beforeId: 6 })).toMatchObject({ status: 404 });
+    expect(db.query('SELECT id, position FROM groups ORDER BY id')).toEqual(before.filter((g) => g.id !== 9));
+    expect(db.query('SELECT * FROM changes')).toEqual([]);
+  });
+
   it('renumbers siblings when their positions run out of precision', async () => {
     // Work and Personal are as close as two numbers can be: nothing fits between.
     db.exec(`UPDATE groups SET position = 1 WHERE id = 1; UPDATE groups SET position = ${1 + Number.EPSILON} WHERE id = 6`);
@@ -357,9 +366,28 @@ describe('DELETE /api/admin/groups/:id', () => {
     expect((await state()).undoable?.label).toBe('Delete “Open source”');
   });
 
-  it('finishes even when the data has a parent loop', async () => {
+  it('finishes even when the data has a parent loop, and undo restores it', async () => {
+    // Work → Clients → Acme → Work.
     db.exec('PRAGMA foreign_keys = OFF; UPDATE groups SET parent_id = 3 WHERE id = 1; PRAGMA foreign_keys = ON');
+    const before = db.query('SELECT * FROM groups ORDER BY id');
     expect((await w.admin.delete('/groups/2')).status).toBe(200);
+    expect((await state()).undoable?.label).toBe('Delete “Clients” and 4 subgroups');
+    expect((await undo()).status).toBe(200);
+    expect(db.query('SELECT * FROM groups ORDER BY id')).toEqual(before);
+  });
+
+  it('restores every level of a deep tree', async () => {
+    const levels = 150;
+    db.exec(
+      Array.from({ length: levels }, (_, i) =>
+        `INSERT INTO groups (id, parent_id, slug, name, position) VALUES (${100 + i}, ${i ? 99 + i : 9}, 'l${i}', 'L${i}', 1);`,
+      ).join('\n') + `INSERT INTO memberships (group_id, repo_node_id, added_at) VALUES (${99 + levels}, 'R_demo_01', '2026-12-01T00:00:00Z');`,
+    );
+    const before = db.query('SELECT * FROM groups ORDER BY id');
+    await w.admin.delete('/groups/100');
+    await undo();
+    expect(db.query('SELECT * FROM groups ORDER BY id')).toEqual(before);
+    expect(membersOf(99 + levels)).toEqual(['R_demo_01']);
   });
 
   it('404s for a missing group', async () => {

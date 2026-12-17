@@ -66,11 +66,13 @@ async function getGroup(db: D1Database, id: number): Promise<GroupRow> {
 async function subtree(db: D1Database, id: number): Promise<(GroupRow & { depth: number })[]> {
   const { results } = await db
     .prepare(
-      `WITH RECURSIVE sub(id, depth) AS (
-         SELECT id, 0 FROM groups WHERE id = ?
+      // Each group has one parent, so the only way back to a group already seen is a
+      // corrupt parent loop; the path of visited ids stops it there.
+      `WITH RECURSIVE sub(id, depth, path) AS (
+         SELECT id, 0, ',' || id || ',' FROM groups WHERE id = ?
          UNION ALL
-         SELECT g.id, sub.depth + 1 FROM groups g JOIN sub ON g.parent_id = sub.id
-         WHERE sub.depth < 100 -- stops at a corrupt parent loop instead of running forever
+         SELECT g.id, sub.depth + 1, sub.path || g.id || ',' FROM groups g JOIN sub ON g.parent_id = sub.id
+         WHERE instr(sub.path, ',' || g.id || ',') = 0
        )
        SELECT groups.*, sub.depth FROM groups JOIN sub USING (id) ORDER BY sub.depth`,
     )
@@ -362,7 +364,7 @@ app.post('/groups/:id/move', async (c) => {
   // about 50 moves into the same spot the halves run out of precision; then the
   // siblings are renumbered 1, 2, 3… in their current order, as part of the move.
   let position: number;
-  const renumber: Stmt[] = [];
+  const renumber: { id: number; pos: number }[] = [];
   const unrenumber: Stmt[] = [];
   if (beforeId !== null) {
     const idx = siblings.findIndex((s) => s.id === beforeId);
@@ -374,7 +376,7 @@ app.post('/groups/:id/move', async (c) => {
       siblings.forEach((s, i) => {
         const pos = i < idx ? i + 1 : i + 2;
         if (pos === s.position) return;
-        renumber.push(['UPDATE groups SET position = ? WHERE id = ?', [pos, s.id]]);
+        renumber.push({ id: s.id, pos });
         unrenumber.push(['UPDATE groups SET position = ? WHERE id = ?', [s.position, s.id]]);
       });
       position = idx + 1;
@@ -392,9 +394,10 @@ app.post('/groups/:id/move', async (c) => {
 
   // The check above can be overtaken by another move (two tabs dragging A into B
   // and B into A). So the move itself refuses a new parent inside the group, in the
-  // same transaction, and the change is recorded only if the move went through.
+  // same transaction, and the renumbering and the change record only happen if the
+  // move went through.
+  const moved = `EXISTS (SELECT 1 FROM groups WHERE id = ?4 AND parent_id IS ?1 AND slug = ?2 AND position = ?3)`;
   const results = await db.batch([
-    ...renumber.map(([sql, params]) => db.prepare(sql).bind(...params)),
     db
       .prepare(
         `UPDATE groups SET parent_id = ?1, slug = ?2, position = ?3
@@ -404,14 +407,16 @@ app.post('/groups/:id/move', async (c) => {
          ))`,
       )
       .bind(parentId, slug, position, id),
+    ...renumber.map((s) =>
+      db
+        .prepare(`UPDATE groups SET position = ?5 WHERE id = ?6 AND ${moved}`)
+        .bind(parentId, slug, position, id, s.pos, s.id),
+    ),
     db
-      .prepare(
-        `INSERT INTO changes (at, label, undo) SELECT ?1, ?2, ?3
-         WHERE EXISTS (SELECT 1 FROM groups WHERE id = ?4 AND parent_id IS ?5 AND slug = ?6 AND position = ?7)`,
-      )
-      .bind(new Date().toISOString(), label, JSON.stringify([...unrenumber, restoreGroup(old)]), id, parentId, slug, position),
+      .prepare(`INSERT INTO changes (at, label, undo) SELECT ?5, ?6, ?7 WHERE ${moved}`)
+      .bind(parentId, slug, position, id, new Date().toISOString(), label, JSON.stringify([...unrenumber, restoreGroup(old)])),
   ]);
-  if (!results[renumber.length].meta.changes) {
+  if (!results[0].meta.changes) {
     await getGroup(db, id); // 404 if it was deleted in the meantime
     throw fail(409, 'A group can’t go inside itself or one of its own subgroups.');
   }
