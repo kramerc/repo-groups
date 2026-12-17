@@ -70,8 +70,9 @@ export default defineConfig(({ isPreview, mode }) => {
         GITHUB_API: bindings.text(setting('GITHUB_API') ?? 'https://api.github.com'),
         // Cloudflare Access, which guards /admin and /api/admin. Set as secrets on the
         // deployed Worker only; left empty, the admin API answers only on localhost.
-        // Previews use their own Access app, which covers the whole preview hostname;
-        // without PREVIEW_ACCESS_* settings, a preview's admin API refuses everyone.
+        // Previews use their own Access app, on /admin and /api/admin of every preview
+        // hostname; without PREVIEW_ACCESS_* settings, a preview's admin API refuses
+        // everyone.
         ACCESS_TEAM_DOMAIN: isPreview ? bindings.text(setting('PREVIEW_ACCESS_TEAM_DOMAIN') ?? '') : bindings.secret(),
         ACCESS_AUD: isPreview ? bindings.text(setting('PREVIEW_ACCESS_AUD') ?? '') : bindings.secret(),
       },

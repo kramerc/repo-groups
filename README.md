@@ -163,7 +163,8 @@ comments the link on the pull request). Each one:
 - has its own D1 database (`repo-groups-pr-<number>`), migrated and loaded with
   `seed/seed.sql` once, so edits you make while reviewing survive later pushes;
 - has no GitHub App credentials, so it never sees your real repos, and no cron;
-- should sit behind its own Cloudflare Access app covering
+- has an open public page, like production, while `/admin` and `/api/admin`
+  should sit behind their own Cloudflare Access app, covering those two paths on
   `*.<APP_HOSTNAME>` and allowing only you. Set the repository variables
   `PREVIEW_ACCESS_TEAM_DOMAIN` and `PREVIEW_ACCESS_AUD` to it, and the Worker
   checks that app's token on `/api/admin` as it does in production. Without
