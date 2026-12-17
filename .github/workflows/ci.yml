@@ -1,7 +1,12 @@
 # Checks every pull request, including ones from forks: type-checks, tests and
-# builds. Passes without any secrets, so it's safe to run on code from outside
-# this repository. Coverage goes to Codecov with the CODECOV_TOKEN secret; pull
-# requests from forks don't get the secret and upload without a token.
+# builds, each as its own job, so each shows as its own check. The ruleset on
+# main requires all three. Passes without any secrets, so it's safe to run on
+# code from outside this repository. Coverage goes to Codecov with the
+# CODECOV_TOKEN secret; pull requests from forks don't get the secret and
+# upload without a token.
+#
+# The job names are what the ruleset requires: rename a job and the ruleset
+# must be updated too, or pull requests wait forever for the old name.
 name: CI
 
 on:
@@ -13,7 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  typecheck:
+    name: Typecheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -22,17 +28,36 @@ jobs:
           node-version-file: package.json
           cache: npm
       - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Test
-        run: npm run test:coverage
+      - run: npm run typecheck
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+      - run: npm run test:coverage
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
         uses: codecov/codecov-action@v7
         with:
           files: coverage/lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
       # "ci" mode: a build that needs no deployment settings (cloudflare.config.ts
       # requires them only in "production" mode, which deploys use).
-      - name: Build
-        run: npx vite build --mode ci
+      - run: npx vite build --mode ci
