@@ -355,7 +355,7 @@ select { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; 
   .nav-close { display: inline-flex; width: 32px; height: 32px; }
   /* Name and close button on the first line, the Public page link under the name. */
   .brand { flex-wrap: wrap; row-gap: 0; }
-  .brand .nav-close { order: 1; margin-left: auto; }
+  .brand .nav-close { order: 1; margin-left: auto; margin-right: -8px; }
   .brand::after { content: ''; order: 2; flex-basis: 100%; }
   .brand-link { order: 3; margin: 0 0 0 20px; }
   .nav-backdrop {
