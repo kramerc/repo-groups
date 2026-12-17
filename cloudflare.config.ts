@@ -25,7 +25,7 @@ function required(name: string, purpose: string): string {
 
 // Local development always uses its own database, in .cloudflare/state, under
 // this fixed ID, whatever .env says. scripts/db.mjs uses the same ID.
-const LOCAL_DB_ID = '00000000-0000-0000-0000-000000000000';
+const LOCAL_DB_ID = '00000000-0000-4000-8000-000000000000';
 
 // Each preview gets its own throwaway D1 database, loaded with the sample data
 // from seed/. The preview workflow creates it and passes its ID in PREVIEW_DB_ID.
