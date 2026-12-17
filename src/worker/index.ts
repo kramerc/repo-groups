@@ -326,11 +326,12 @@ app.post('/groups/:id/move', async (c) => {
   const parentId = body.parentId ?? null;
   const beforeId = body.beforeId ?? null;
 
+  let parent: GroupRow | null = null;
   if (parentId !== null) {
     if ((await subtree(db, id)).some((g) => g.id === parentId)) {
       throw fail(400, 'A group can’t go inside itself or one of its own subgroups.');
     }
-    await getGroup(db, parentId);
+    parent = await getGroup(db, parentId);
   }
 
   const { results: siblings } = await db
@@ -351,11 +352,10 @@ app.post('/groups/:id/move', async (c) => {
   const slug = parentId === old.parent_id ? old.slug : await uniqueSlug(db, parentId, old.slug, id);
   const next: GroupRow = { ...old, parent_id: parentId, position, slug };
 
-  let label = `Reorder “${old.name}”`;
-  if (parentId !== old.parent_id) {
-    const parentName = parentId === null ? 'the top level' : `“${(await getGroup(db, parentId)).name}”`;
-    label = `Move “${old.name}” into ${parentName}`;
-  }
+  const label =
+    parentId === old.parent_id
+      ? `Reorder “${old.name}”`
+      : `Move “${old.name}” into ${parent ? `“${parent.name}”` : 'the top level'}`;
   await commit(db, label, [restoreGroup(next)], [restoreGroup(old)]);
   return c.json({ ok: true });
 });

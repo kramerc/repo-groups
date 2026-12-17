@@ -55,4 +55,13 @@ describe('handleWebhook', () => {
   it('ignores other events', async () => {
     expect(await handleWebhook(delivery('push'), SECRET)).toEqual({ status: 200, message: 'Ignored push event.', sync: false });
   });
+
+  it('ignores a delivery with no event name', async () => {
+    const req = new Request('https://repos.example.com/webhook', {
+      method: 'POST',
+      headers: { 'x-hub-signature-256': sign('{}') },
+      body: '{}',
+    });
+    expect(await handleWebhook(req, SECRET)).toEqual({ status: 200, message: 'Ignored  event.', sync: false });
+  });
 });

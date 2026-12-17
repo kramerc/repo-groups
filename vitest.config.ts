@@ -13,6 +13,9 @@ export default defineConfig({
       // Only mounts the app; the tests render <App /> themselves.
       exclude: ['src/client/main.tsx'],
       reporter: ['text', 'html', 'lcov'],
+      // Everything is covered: keep it that way. Code that genuinely can't run
+      // gets a /* v8 ignore */ comment saying why, rather than a lower bar.
+      thresholds: { 100: true },
     },
   },
 });

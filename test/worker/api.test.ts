@@ -54,6 +54,16 @@ describe('GET /api/admin/state', () => {
     });
   });
 
+  it('reads empty JSON columns as empty lists', async () => {
+    db.exec(`UPDATE repos SET topics = '' WHERE node_id = 'R_demo_01'`);
+    db.exec(`INSERT INTO sync_runs (started_at, finished_at, trigger, ok, accounts) VALUES ('2026-12-01', '2026-12-01T00:01', 'cron', 1, '')`);
+    const s = await state();
+    expect(s.repos.find((r) => r.id === 'R_demo_01')?.topics).toEqual([]);
+    expect(s.sync.last?.accounts).toEqual([]);
+    // With no accounts from the last sync, the owners come from the repos.
+    expect(s.owners).toContain('demo-user');
+  });
+
   it('leaves out repos that are gone from GitHub', async () => {
     db.exec("UPDATE repos SET gone_at = '2026-12-01' WHERE node_id = 'R_demo_01'");
     expect((await state()).repos.some((r) => r.id === 'R_demo_01')).toBe(false);
@@ -319,6 +329,14 @@ describe('POST /api/admin/memberships', () => {
     const res = await w.admin.post('/memberships', { action: 'add', repoIds: ['R_demo_28'], groupId: 9 });
     expect(res.data).toEqual({ ok: true, changed: false });
     expect((await state()).undoable).toBeNull();
+  });
+
+  it('moves repos that weren’t in the source group, which just adds them', async () => {
+    await w.admin.post('/memberships', { action: 'move', repoIds: ['R_demo_01'], fromGroupId: 8, groupId: 9 });
+    expect(membersOf(9)).toContain('R_demo_01');
+    expect(membersOf(8)).toEqual(['R_demo_05', 'R_demo_10', 'R_demo_30']);
+    await undo();
+    expect(membersOf(9)).not.toContain('R_demo_01');
   });
 
   it('moves repos between groups', async () => {

@@ -1,6 +1,6 @@
 // Renders the real App in happy-dom, with fetch routed straight into the real
 // Worker over an in-memory database, so UI tests exercise the whole stack.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/preact';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { h } from 'preact';
 import { afterEach, expect, vi } from 'vitest';
 import { App } from '../../src/client/App';
@@ -44,3 +44,27 @@ export const mutations = (fetchMock: { mock: { calls: unknown[][] } }) =>
   fetchMock.mock.calls
     .map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${String(url)}`)
     .filter((call) => !call.startsWith('GET '));
+
+/** A stand-in DataTransfer for drag events. */
+export function dataTransfer() {
+  const data = new Map<string, string>();
+  return {
+    effectAllowed: '',
+    dropEffect: '',
+    setData: (k: string, v: string) => void data.set(k, v),
+    getData: (k: string) => data.get(k) ?? '',
+    setDragImage: vi.fn(),
+  };
+}
+
+type DragType = 'dragStart' | 'dragOver' | 'dragLeave' | 'drop' | 'dragEnd';
+
+/**
+ * Fires a drag event with extra properties such as clientY or relatedTarget,
+ * which happy-dom's DragEvent leaves out of its init.
+ */
+export function drag(el: Element, type: DragType, dt: object, props: Record<string, unknown> = {}) {
+  const ev = createEvent[type](el, { dataTransfer: dt });
+  for (const [key, value] of Object.entries(props)) Object.defineProperty(ev, key, { value });
+  fireEvent(el, ev);
+}

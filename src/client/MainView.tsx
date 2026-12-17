@@ -161,7 +161,11 @@ function PublicVisibility({ group }: { group: Group }) {
       : status === 'hidden'
         ? 'Hidden from the public page, along with its subgroups.'
         : status === 'parent-hidden'
-          ? `Not on the public page because “${hiddenAncestor?.name ?? 'a parent group'}” is hidden.`
+          ? `Not on the public page because “${
+              // Statuses come from the same groups, so a hidden ancestor is always found.
+              /* v8 ignore next -- @preserve */
+              hiddenAncestor?.name ?? 'a parent group'
+            }” is hidden.`
           : 'Not on the public page yet: it has no public repos. It appears once it does.';
 
   return (

@@ -93,6 +93,7 @@ describe('buildModel', () => {
     expect(model.findByPath(['home'])?.id).toBe(2);
     expect(model.findByPath(['work', 'nope'])).toBeUndefined();
     expect(model.findByPath(['clients'])).toBeUndefined();
+    expect(model.findByPath(['home', 'anything'])).toBeUndefined(); // Home has no subgroups
     expect(model.findByPath([])).toBeUndefined();
   });
 

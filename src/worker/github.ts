@@ -219,7 +219,7 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
     }
     if (stmts.length) {
       const results = await db.batch(stmts);
-      if (!failures.length) goneCount = results[results.length - 1].meta.changes ?? 0;
+      if (!failures.length) goneCount = results[results.length - 1].meta.changes;
     }
 
     const result: SyncResult = {

@@ -2,24 +2,13 @@
 import { createEvent, fireEvent, screen, waitFor, within } from '@testing-library/preact';
 import { describe, expect, it, vi } from 'vitest';
 import { createDb } from '../helpers/d1';
-import { flush, go, groupNames, mutations, renderApp } from './setup';
+import { dataTransfer, flush, go, groupNames, mutations, renderApp } from './setup';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Groups' }));
 const repoList = () => within(screen.getByRole('list', { name: 'Repositories' }));
 const toast = () => screen.findByRole('status');
 const membersOf = (db: ReturnType<typeof createDb>, id: number) =>
   db.query<{ r: string }>('SELECT repo_node_id AS r FROM memberships WHERE group_id = ? ORDER BY r', id).map((m) => m.r);
-
-function dataTransfer() {
-  const data = new Map<string, string>();
-  return {
-    effectAllowed: '',
-    dropEffect: '',
-    setData: (k: string, v: string) => void data.set(k, v),
-    getData: (k: string) => data.get(k) ?? '',
-    setDragImage: vi.fn(),
-  };
-}
 
 describe('admin page', () => {
   it('lists every repo and the group tree', async () => {

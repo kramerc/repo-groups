@@ -34,6 +34,15 @@ describe('public page', () => {
     expect(screen.queryByLabelText('Hide from public page')).toBeNull();
   });
 
+  it('shows a group’s description, or a folder when it has no icon', async () => {
+    await renderApp({ path: '/', hash: '#/g/open-source' });
+    expect(screen.getByText('Projects I maintain or contribute to')).toBeTruthy();
+    location.hash = '#/g/personal/websites';
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Websites'));
+    expect(screen.getByRole('heading', { level: 1 }).querySelector('svg.folder')).toBeTruthy();
+    expect(screen.getByText('3 repos', { selector: '.title-actions span' })).toBeTruthy();
+  });
+
   it('lists repos outside any group as Other', async () => {
     await renderApp({ path: '/', hash: '#/ungrouped' });
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Other');

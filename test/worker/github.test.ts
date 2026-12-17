@@ -149,6 +149,19 @@ describe('syncRepos', () => {
     expect((await syncRepos(asD1(db), cfg, 'manual')).error).toBe('GitHub 401 for /app/installations: Bad credentials');
   });
 
+  it('reports errors without a message, or that aren’t JSON', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({}, { status: 502 }));
+    expect((await syncRepos(asD1(db), cfg, 'manual')).error).toBe('GitHub 502 for /app/installations');
+  });
+
+  it('stores archived repos, forks and missing star counts', async () => {
+    fakeGitHub([
+      { id: 1, login: 'me', repos: [ghRepo('A', 'me', { archived: true, fork: true, stargazers_count: undefined as unknown as number })] },
+    ]);
+    await syncRepos(asD1(db), cfg, 'manual');
+    expect(db.query('SELECT archived, fork, stars FROM repos')).toEqual([{ archived: 1, fork: 1, stars: 0 }]);
+  });
+
   it('fails when the app isn’t installed anywhere', async () => {
     fakeGitHub([]);
     const result = await syncRepos(asD1(db), cfg, 'manual');
