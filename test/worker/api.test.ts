@@ -196,6 +196,10 @@ describe('POST /api/admin/groups', () => {
     [{}, 400, 'A group needs a name.'],
     [{ name: 'X', parentId: 999 }, 404, 'That group no longer exists.'],
     ['not json', 400, 'Expected a JSON body.'],
+    ['null', 400, 'Expected a JSON object.'],
+    ['[]', 400, 'Expected a JSON object.'],
+    [{ name: 5 }, 400, 'A group needs a name.'],
+    [{ name: 'X', parentId: '1' }, 400, 'Bad group id.'],
   ])('rejects %j', async (body, status, error) => {
     expect(await w.admin.post('/groups', body)).toMatchObject({ status, data: { error } });
   });
@@ -236,6 +240,10 @@ describe('PATCH /api/admin/groups/:id', () => {
     ['/groups/7', { name: ' ' }, 400, 'A group needs a name.'],
     ['/groups/999', { name: 'X' }, 404, 'That group no longer exists.'],
     ['/groups/abc', { name: 'X' }, 400, 'Bad group id.'],
+    ['/groups/7', { name: 5 }, 400, 'A group needs a name.'],
+    ['/groups/7', { description: 5 }, 400, 'Expected description to be text.'],
+    ['/groups/7', { icon: ['⭐'] }, 400, 'Expected icon to be text.'],
+    ['/groups/7', { hidden: 'yes' }, 400, 'Expected hidden to be true or false.'],
   ])('rejects %s %j', async (path, body, status, error) => {
     expect(await w.admin.patch(path, body)).toMatchObject({ status, data: { error } });
   });
@@ -274,6 +282,9 @@ describe('POST /api/admin/groups/:id/move', () => {
     [1, { parentId: 1 }, 'A group can’t go inside itself or one of its own subgroups.'],
     [1, { parentId: 3 }, 'A group can’t go inside itself or one of its own subgroups.'],
     [9, { parentId: null, beforeId: 7 }, 'Can’t place the group there.'],
+    // SQLite would read "3" as 3, which the loop check above would miss.
+    [1, { parentId: '3' }, 'Bad group id.'],
+    [9, { parentId: null, beforeId: '6' }, 'Bad group id.'],
   ])('refuses to move %i with %j', async (id, body, error) => {
     expect(await w.admin.post(`/groups/${id}/move`, body)).toMatchObject({ status: 400, data: { error } });
   });
@@ -281,6 +292,48 @@ describe('POST /api/admin/groups/:id/move', () => {
   it('refuses a missing target', async () => {
     expect((await w.admin.post('/groups/7/move', { parentId: 999 })).status).toBe(404);
     expect((await w.admin.post('/groups/999/move', {})).status).toBe(404);
+  });
+
+  /** Runs `sql` just before the Worker's next batch, as a request from another tab would. */
+  function meanwhile(sql: string) {
+    const batch = db.batch.bind(db);
+    vi.spyOn(db, 'batch').mockImplementationOnce(async (stmts) => {
+      db.exec(sql);
+      return batch(stmts);
+    });
+  }
+
+  it('refuses a move that another move has turned into a loop', async () => {
+    // Another tab moves Open source into Homelab between this move's check and its save.
+    meanwhile('UPDATE groups SET parent_id = 7 WHERE id = 9');
+    const res = await w.admin.post('/groups/7/move', { parentId: 9 });
+    expect(res).toMatchObject({ status: 409, data: { error: 'A group can’t go inside itself or one of its own subgroups.' } });
+    expect(groupRow(7).parent_id).toBe(6);
+    expect(db.query('SELECT * FROM changes')).toEqual([]);
+  });
+
+  it('404s when the group is deleted before the move saves', async () => {
+    meanwhile('DELETE FROM groups WHERE id = 7');
+    expect(await w.admin.post('/groups/7/move', { parentId: 9 })).toMatchObject({ status: 404 });
+    expect(db.query('SELECT * FROM changes')).toEqual([]);
+  });
+
+  it('renumbers siblings when their positions run out of precision', async () => {
+    // Work and Personal are as close as two numbers can be: nothing fits between.
+    db.exec(`UPDATE groups SET position = 1 WHERE id = 1; UPDATE groups SET position = ${1 + Number.EPSILON} WHERE id = 6`);
+    await w.admin.post('/groups/9/move', { parentId: null, beforeId: 6 });
+    const order = () => db.query<{ id: number; position: number }>('SELECT id, position FROM groups WHERE parent_id IS NULL ORDER BY position');
+    expect(order()).toEqual([
+      { id: 1, position: 1 },
+      { id: 9, position: 2 },
+      { id: 6, position: 3 },
+    ]);
+    await undo();
+    expect(order()).toEqual([
+      { id: 1, position: 1 },
+      { id: 6, position: 1 + Number.EPSILON },
+      { id: 9, position: 3 },
+    ]);
   });
 });
 
@@ -304,6 +357,11 @@ describe('DELETE /api/admin/groups/:id', () => {
     expect((await state()).undoable?.label).toBe('Delete “Open source”');
   });
 
+  it('finishes even when the data has a parent loop', async () => {
+    db.exec('PRAGMA foreign_keys = OFF; UPDATE groups SET parent_id = 3 WHERE id = 1; PRAGMA foreign_keys = ON');
+    expect((await w.admin.delete('/groups/2')).status).toBe(200);
+  });
+
   it('404s for a missing group', async () => {
     expect((await w.admin.delete('/groups/999')).status).toBe(404);
   });
@@ -316,7 +374,7 @@ describe('POST /api/admin/memberships', () => {
       repoIds: ['R_demo_01', 'R_demo_28', 'R_demo_01', 'nope', 42],
       groupId: 9,
     });
-    expect(res.data).toEqual({ ok: true, changed: true });
+    expect(res.data).toEqual({ ok: true, changed: true, count: 1 });
     expect(membersOf(9)).toContain('R_demo_01');
     // R_demo_28 was already there, so only one repo is added.
     expect((await state()).undoable?.label).toBe('Add 1 repo to “Open source”');
@@ -327,7 +385,7 @@ describe('POST /api/admin/memberships', () => {
 
   it('reports no change when everything is already there', async () => {
     const res = await w.admin.post('/memberships', { action: 'add', repoIds: ['R_demo_28'], groupId: 9 });
-    expect(res.data).toEqual({ ok: true, changed: false });
+    expect(res.data).toEqual({ ok: true, changed: false, count: 0 });
     expect((await state()).undoable).toBeNull();
   });
 
@@ -337,6 +395,18 @@ describe('POST /api/admin/memberships', () => {
     expect(membersOf(8)).toEqual(['R_demo_05', 'R_demo_10', 'R_demo_30']);
     await undo();
     expect(membersOf(9)).not.toContain('R_demo_01');
+  });
+
+  it('counts only the repos a move changes', async () => {
+    // R_demo_13 is only in Open source already, so moving it from Websites changes nothing.
+    const res = await w.admin.post('/memberships', {
+      action: 'move',
+      repoIds: ['R_demo_05', 'R_demo_13'],
+      fromGroupId: 8,
+      groupId: 9,
+    });
+    expect(res.data).toEqual({ ok: true, changed: true, count: 1 });
+    expect((await state()).undoable?.label).toBe('Move 1 repo from “Websites” to “Open source”');
   });
 
   it('moves repos between groups', async () => {
@@ -359,7 +429,7 @@ describe('POST /api/admin/memberships', () => {
 
   it('does nothing when removing repos that aren’t there', async () => {
     const res = await w.admin.post('/memberships', { action: 'remove', repoIds: ['R_demo_01'], fromGroupId: 8 });
-    expect(res.data).toEqual({ ok: true, changed: false });
+    expect(res.data).toEqual({ ok: true, changed: false, count: 0 });
   });
 
   it.each([
@@ -371,6 +441,7 @@ describe('POST /api/admin/memberships', () => {
     [{ action: 'move', repoIds: ['R_demo_01'], fromGroupId: 9, groupId: 9 }, 400, 'Those repos are already there.'],
     [{ action: 'move', repoIds: ['R_demo_01'], fromGroupId: 999, groupId: 9 }, 404, 'That group no longer exists.'],
     [{ action: 'copy', repoIds: ['R_demo_01'], groupId: 9 }, 400, 'Unknown action.'],
+    ['null', 400, 'Expected a JSON object.'],
     [{ action: 'add', repoIds: ['R_demo_01'] }, 400, 'Bad group id.'],
     [{ action: 'add', repoIds: ['R_demo_01'], groupId: '9' }, 400, 'Bad group id.'],
     [{ action: 'move', repoIds: ['R_demo_01'], groupId: 9 }, 400, 'Bad group id.'],

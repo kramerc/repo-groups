@@ -219,7 +219,10 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
     }
     if (stmts.length) {
       const results = await db.batch(stmts);
-      if (!failures.length) goneCount = results[results.length - 1].meta.changes;
+      // D1 always reports changes, but a runtime that left it out would otherwise
+      // fail the whole sync when its result is saved.
+      /* v8 ignore next -- @preserve */
+      if (!failures.length) goneCount = results[results.length - 1].meta.changes ?? 0;
     }
 
     const result: SyncResult = {

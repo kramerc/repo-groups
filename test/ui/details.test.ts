@@ -51,6 +51,33 @@ describe('toasts', () => {
   });
 });
 
+describe('changes the server refuses or trims', () => {
+  it('stays on a group’s page when deleting it fails', async () => {
+    const { db, fetchMock } = await renderApp({ hash: '#/g/personal/homelab' });
+    const real = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      init?.method === 'DELETE' ? Response.json({ error: 'Busy.' }, { status: 500 }) : real(input, init),
+    );
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete group' }));
+    expect((await toast()).textContent).toContain('Busy.');
+    await flush();
+    expect(location.hash).toBe('#/g/personal/homelab');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Homelab');
+    expect(db.query('SELECT id FROM groups WHERE id = 7')).toHaveLength(1);
+  });
+
+  it('counts only the repos that were actually added', async () => {
+    await renderApp();
+    // markdown-lint is already in Open source; dotfiles isn't.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select oss-collective/markdown-lint' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select demo-user/dotfiles' }));
+    fireEvent.keyDown(document.body, { key: 'a' });
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: /^Open source/ }));
+    expect((await toast()).textContent).toContain('Added 1 repo to “Open source”');
+  });
+});
+
 describe('repo list', () => {
   it('filters and sorts repos with no description, language or push date', async () => {
     const db = createDb({ seed: true });

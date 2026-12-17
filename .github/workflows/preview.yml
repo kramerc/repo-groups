@@ -22,9 +22,10 @@ concurrency:
   group: review-app-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
+# The Cloudflare secrets go only to the steps that call Cloudflare, never to
+# npm ci, the type check or the tests, so a compromised dev dependency can't
+# read them. The settings check gets only whether they're set.
 env:
-  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   PREVIEW_ACCESS_TEAM_DOMAIN: ${{ vars.PREVIEW_ACCESS_TEAM_DOMAIN }}
   PREVIEW_ACCESS_AUD: ${{ vars.PREVIEW_ACCESS_AUD }}
   PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
@@ -37,9 +38,10 @@ jobs:
       - name: Check settings
         id: settings
         env:
+          HAS_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
           APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          if [ "$HAS_CLOUDFLARE" != true ]; then
             echo "::notice::No Cloudflare secrets in this repository, so there's no review app."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -62,6 +64,9 @@ jobs:
         run: npm run typecheck
       - name: Create or update the review app
         if: steps.settings.outputs.enabled == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/review-app.mjs up "$PREVIEW_NAME"
       - name: Comment the link
         if: steps.settings.outputs.enabled == 'true'
@@ -86,8 +91,10 @@ jobs:
     steps:
       - name: Check secrets
         id: settings
+        env:
+          HAS_CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          if [ "$HAS_CLOUDFLARE" != true ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -103,4 +110,7 @@ jobs:
         run: npm ci
       - name: Delete the review app and its database
         if: steps.settings.outputs.enabled == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/review-app.mjs down "$PREVIEW_NAME"

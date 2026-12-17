@@ -131,8 +131,9 @@ export function App() {
     }
   };
 
-  const describe = (a: RepoAction) => {
-    const n = plural(a.repoIds.length, 'repo');
+  /** The toast for a repo change; `count` is how many repos the server actually changed. */
+  const describe = (a: RepoAction, count: number) => {
+    const n = plural(count, 'repo');
     const name = (id: number) => `“${model?.groupById.get(id)?.name ?? 'group'}”`;
     if (a.action === 'add') return `Added ${n} to ${name(a.groupId)}`;
     if (a.action === 'move') return `Moved ${n} to ${name(a.groupId)}`;
@@ -150,16 +151,24 @@ export function App() {
     },
     deleteGroup: async (id) => {
       const g = model?.groupById.get(id);
-      // Only the open group's page can delete a group, so this is always true today.
-      /* v8 ignore else -- @preserve */
-      if (model && g && currentGroupId !== null && model.isWithin(currentGroupId, id)) {
-        lastGroupId.current = null;
-        location.hash = g.parentId === null ? '#/' : model.hrefOf(g.parentId);
-      }
-      await run(() => api.deleteGroup(id), () => `Deleted “${g?.name}”`);
+      await run(
+        async () => {
+          const result = await api.deleteGroup(id);
+          // Leave the deleted group's page only once the server has deleted it, so a
+          // failed delete stays where it was. Only the open group's page can delete a
+          // group, so this is always true today.
+          /* v8 ignore else -- @preserve */
+          if (model && g && currentGroupId !== null && model.isWithin(currentGroupId, id)) {
+            lastGroupId.current = null;
+            location.hash = g.parentId === null ? '#/' : model.hrefOf(g.parentId);
+          }
+          return result;
+        },
+        () => `Deleted “${g?.name}”`,
+      );
     },
     repos: async (a) => {
-      await run(() => api.repos(a), (r) => (r.changed ? describe(a) : null));
+      await run(() => api.repos(a), (r) => (r.changed ? describe(a, r.count) : null));
       setSelection(new Set());
     },
     undo: async () => {

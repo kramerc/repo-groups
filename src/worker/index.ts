@@ -70,6 +70,7 @@ async function subtree(db: D1Database, id: number): Promise<(GroupRow & { depth:
          SELECT id, 0 FROM groups WHERE id = ?
          UNION ALL
          SELECT g.id, sub.depth + 1 FROM groups g JOIN sub ON g.parent_id = sub.id
+         WHERE sub.depth < 100 -- stops at a corrupt parent loop instead of running forever
        )
        SELECT groups.*, sub.depth FROM groups JOIN sub USING (id) ORDER BY sub.depth`,
     )
@@ -128,12 +129,18 @@ function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-async function readJson<T>(req: { json: () => Promise<unknown> }): Promise<T> {
+type JsonObject = Record<string, unknown>;
+
+/** The request's JSON body, which must be an object; its fields are checked where they're used. */
+async function readJson(req: { json: () => Promise<unknown> }): Promise<JsonObject> {
+  let body: unknown;
   try {
-    return (await req.json()) as T;
+    body = await req.json();
   } catch {
     throw fail(400, 'Expected a JSON body.');
   }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw fail(400, 'Expected a JSON object.');
+  return body as JsonObject;
 }
 
 function idParam(raw: string): number {
@@ -146,6 +153,15 @@ function idParam(raw: string): number {
 function idField(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value)) throw fail(400, 'Bad group id.');
   return value;
+}
+
+/** A group id that may be left out or null, such as the top level as a parent. */
+const optionalId = (value: unknown): number | null => (value === undefined || value === null ? null : idField(value));
+
+/** Text that may be left out (undefined) or cleared (null). */
+function optionalText(value: unknown, field: string): string | null | undefined {
+  if (value === undefined || value === null || typeof value === 'string') return value;
+  throw fail(400, `Expected ${field} to be text.`);
 }
 
 // ---------------------------------------------------------------- state
@@ -270,10 +286,10 @@ app.get('/changes', async (c) => {
 
 app.post('/groups', async (c) => {
   const db = c.env.DB;
-  const body = await readJson<{ name?: string; parentId?: number | null }>(c.req);
-  const name = body.name?.trim();
+  const body = await readJson(c.req);
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name) throw fail(400, 'A group needs a name.');
-  const parentId = body.parentId ?? null;
+  const parentId = optionalId(body.parentId);
   if (parentId !== null) await getGroup(db, parentId);
 
   const slug = await uniqueSlug(db, parentId, slugify(name));
@@ -295,17 +311,20 @@ app.patch('/groups/:id', async (c) => {
   const db = c.env.DB;
   const id = idParam(c.req.param('id'));
   const old = await getGroup(db, id);
-  const body = await readJson<{ name?: string; description?: string | null; icon?: string | null; hidden?: boolean }>(c.req);
+  const body = await readJson(c.req);
+  const description = optionalText(body.description, 'description');
+  const icon = optionalText(body.icon, 'icon');
+  if (body.hidden !== undefined && typeof body.hidden !== 'boolean') throw fail(400, 'Expected hidden to be true or false.');
 
   const next: GroupRow = { ...old };
   if (body.name !== undefined) {
-    const name = body.name.trim();
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name) throw fail(400, 'A group needs a name.');
     next.name = name;
     if (name !== old.name) next.slug = await uniqueSlug(db, old.parent_id, slugify(name), id);
   }
-  if (body.description !== undefined) next.description = body.description?.trim() || null;
-  if (body.icon !== undefined) next.icon = body.icon?.trim() || null;
+  if (description !== undefined) next.description = description?.trim() || null;
+  if (icon !== undefined) next.icon = icon?.trim() || null;
   if (body.hidden !== undefined) next.public_hidden = body.hidden ? 1 : 0;
 
   const label =
@@ -322,9 +341,9 @@ app.post('/groups/:id/move', async (c) => {
   const db = c.env.DB;
   const id = idParam(c.req.param('id'));
   const old = await getGroup(db, id);
-  const body = await readJson<{ parentId?: number | null; beforeId?: number | null }>(c.req);
-  const parentId = body.parentId ?? null;
-  const beforeId = body.beforeId ?? null;
+  const body = await readJson(c.req);
+  const parentId = optionalId(body.parentId);
+  const beforeId = optionalId(body.beforeId);
 
   let parent: GroupRow | null = null;
   if (parentId !== null) {
@@ -339,24 +358,63 @@ app.post('/groups/:id/move', async (c) => {
     .bind(parentId, id)
     .all<{ id: number; position: number }>();
 
+  // Positions are fractional, so going between two siblings halves the gap. After
+  // about 50 moves into the same spot the halves run out of precision; then the
+  // siblings are renumbered 1, 2, 3… in their current order, as part of the move.
   let position: number;
+  const renumber: Stmt[] = [];
+  const unrenumber: Stmt[] = [];
   if (beforeId !== null) {
     const idx = siblings.findIndex((s) => s.id === beforeId);
     if (idx < 0) throw fail(400, 'Can’t place the group there.');
     const prev = siblings[idx - 1];
-    position = prev ? (prev.position + siblings[idx].position) / 2 : siblings[idx].position - 1;
+    const before = siblings[idx];
+    position = prev ? (prev.position + before.position) / 2 : before.position - 1;
+    if (prev && !(prev.position < position && position < before.position)) {
+      siblings.forEach((s, i) => {
+        const pos = i < idx ? i + 1 : i + 2;
+        if (pos === s.position) return;
+        renumber.push(['UPDATE groups SET position = ? WHERE id = ?', [pos, s.id]]);
+        unrenumber.push(['UPDATE groups SET position = ? WHERE id = ?', [s.position, s.id]]);
+      });
+      position = idx + 1;
+    }
   } else {
     position = siblings.length ? siblings[siblings.length - 1].position + 1 : 1;
   }
 
   const slug = parentId === old.parent_id ? old.slug : await uniqueSlug(db, parentId, old.slug, id);
-  const next: GroupRow = { ...old, parent_id: parentId, position, slug };
 
   const label =
     parentId === old.parent_id
       ? `Reorder “${old.name}”`
       : `Move “${old.name}” into ${parent ? `“${parent.name}”` : 'the top level'}`;
-  await commit(db, label, [restoreGroup(next)], [restoreGroup(old)]);
+
+  // The check above can be overtaken by another move (two tabs dragging A into B
+  // and B into A). So the move itself refuses a new parent inside the group, in the
+  // same transaction, and the change is recorded only if the move went through.
+  const results = await db.batch([
+    ...renumber.map(([sql, params]) => db.prepare(sql).bind(...params)),
+    db
+      .prepare(
+        `UPDATE groups SET parent_id = ?1, slug = ?2, position = ?3
+         WHERE id = ?4 AND (?1 IS NULL OR ?1 NOT IN (
+           WITH RECURSIVE sub(id) AS (SELECT ?4 UNION SELECT g.id FROM groups g JOIN sub ON g.parent_id = sub.id)
+           SELECT id FROM sub
+         ))`,
+      )
+      .bind(parentId, slug, position, id),
+    db
+      .prepare(
+        `INSERT INTO changes (at, label, undo) SELECT ?1, ?2, ?3
+         WHERE EXISTS (SELECT 1 FROM groups WHERE id = ?4 AND parent_id IS ?5 AND slug = ?6 AND position = ?7)`,
+      )
+      .bind(new Date().toISOString(), label, JSON.stringify([...unrenumber, restoreGroup(old)]), id, parentId, slug, position),
+  ]);
+  if (!results[renumber.length].meta.changes) {
+    await getGroup(db, id); // 404 if it was deleted in the meantime
+    throw fail(409, 'A group can’t go inside itself or one of its own subgroups.');
+  }
   return c.json({ ok: true });
 });
 
@@ -390,7 +448,7 @@ app.delete('/groups/:id', async (c) => {
 
 app.post('/memberships', async (c) => {
   const db = c.env.DB;
-  const body = await readJson<RepoAction>(c.req);
+  const body = (await readJson(c.req)) as unknown as RepoAction;
   const repoIds = [...new Set(Array.isArray(body.repoIds) ? body.repoIds.filter((r) => typeof r === 'string') : [])];
   if (!repoIds.length) throw fail(400, 'No repos given.');
   if (repoIds.length > 2000) throw fail(400, 'Too many repos at once.');
@@ -415,6 +473,8 @@ app.post('/memberships', async (c) => {
   const mutations: Stmt[] = [];
   const undo: Stmt[] = [];
   let label: string;
+  // Labels count only the repos that change, as the toast and undo history show them.
+  let count: number;
 
   if (body.action === 'add' || body.action === 'move') {
     const target = await getGroup(db, idField(body.groupId));
@@ -432,10 +492,12 @@ app.post('/memberships', async (c) => {
         mutations.push(deleteMembershipsJson(source.id, present.map((m) => m.repo_node_id)));
         undo.push(insertMembershipsJson(present));
       }
-      label = `Move ${plural(ids.length, 'repo')} from “${source.name}” to “${target.name}”`;
+      // Moved: added to the target, taken out of the source, or both.
+      count = new Set([...toAdd, ...present.map((m) => m.repo_node_id)]).size;
+      label = `Move ${plural(count, 'repo')} from “${source.name}” to “${target.name}”`;
     } else {
-      // Count only the repos that weren't there yet, as remove counts what it removed.
-      label = `Add ${plural(toAdd.length, 'repo')} to “${target.name}”`;
+      count = toAdd.length;
+      label = `Add ${plural(count, 'repo')} to “${target.name}”`;
     }
   } else if (body.action === 'remove') {
     const source = await getGroup(db, idField(body.fromGroupId));
@@ -444,14 +506,15 @@ app.post('/memberships', async (c) => {
       mutations.push(deleteMembershipsJson(source.id, present.map((m) => m.repo_node_id)));
       undo.push(insertMembershipsJson(present));
     }
-    label = `Remove ${plural(present.length, 'repo')} from “${source.name}”`;
+    count = present.length;
+    label = `Remove ${plural(count, 'repo')} from “${source.name}”`;
   } else {
     throw fail(400, 'Unknown action.');
   }
 
-  if (!mutations.length) return c.json({ ok: true, changed: false });
+  if (!mutations.length) return c.json({ ok: true, changed: false, count: 0 });
   await commit(db, label, mutations, undo);
-  return c.json({ ok: true, changed: true });
+  return c.json({ ok: true, changed: true, count });
 });
 
 // ---------------------------------------------------------------- undo
