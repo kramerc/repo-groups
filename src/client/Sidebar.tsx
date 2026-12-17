@@ -4,14 +4,23 @@ import { dropKey, useApp } from './ctx';
 import { NewGroupInput } from './InlineEdit';
 import { plural, timeAgo } from './util';
 
-export function Sidebar() {
+export function Sidebar({ onClose }: { onClose: () => void }) {
   const { model, route, dropProps, dropHint, dragging, actions, readOnly } = useApp();
   const [adding, setAdding] = useState(false);
   const top = model.children(null);
   const owner = model.state.owners[0];
 
   return (
-    <nav class="sidebar" aria-label="Groups">
+    <nav
+      id="sidebar"
+      class="sidebar"
+      aria-label="Groups"
+      onClick={(e) => {
+        // On mobile the sidebar is a drawer: close it once a link is followed
+        // (clicking the current page's link fires no hashchange).
+        if ((e.target as HTMLElement).closest('a[href^="#"]')) onClose();
+      }}
+    >
       <div class="brand">
         <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
           <path fill="currentColor" d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.6l1.5 1.5h5.9A1.5 1.5 0 0 1 15 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12.5z" />
@@ -22,6 +31,9 @@ export function Sidebar() {
             Public page ↗
           </a>
         )}
+        <button class="icon-btn nav-close" aria-label="Close groups" onClick={onClose}>
+          ✕
+        </button>
       </div>
 
       <ul class="nav-list">
