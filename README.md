@@ -14,6 +14,10 @@ organizing them.
 
 ## Run it locally
 
+You need Node 24, the version CI and deploys use. It's pinned with
+[Volta](https://volta.sh) in `package.json`, so Volta switches to it
+automatically; with another version manager, install the version under `volta`.
+
 ```powershell
 npm install
 npm run db:reset   # create the local database and load fake repos and groups

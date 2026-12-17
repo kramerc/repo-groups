@@ -53,7 +53,7 @@ jobs:
       - if: steps.settings.outputs.enabled == 'true'
         uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: package.json
           cache: npm
       - if: steps.settings.outputs.enabled == 'true'
         run: npm ci
@@ -97,7 +97,7 @@ jobs:
       - if: steps.settings.outputs.enabled == 'true'
         uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: package.json
           cache: npm
       - if: steps.settings.outputs.enabled == 'true'
         run: npm ci
