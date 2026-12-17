@@ -21,6 +21,8 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Typecheck
-        run: npx cf workers types && npx tsc -b
+        run: npm run typecheck
+      # "ci" mode: a build that needs no deployment settings (cloudflare.config.ts
+      # requires them only in "production" mode, which deploys use).
       - name: Build
-        run: npx vite build
+        run: npx vite build --mode ci

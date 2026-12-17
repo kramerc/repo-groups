@@ -75,46 +75,62 @@ page**; that hides its subgroups too.
 
 ## Deploy your own
 
-You need a Cloudflare account, and optionally a domain on it.
+You need a Cloudflare account with a domain on it: the app is served on a
+hostname in that zone, such as `repos.example.com`, because Cloudflare Access can
+only guard `/admin` (and not the public page) on your own domain.
 
-1. Create the production database and note its ID:
+1. **Connect GitHub** as described [above](#connect-github), so `.dev.vars`
+   holds the App ID, the converted key and a random webhook secret.
+2. **Create the production database** and note its ID:
    `npx cf auth login`, then `npx cf d1 create --name repo-groups`.
-2. Copy `.env.example` to `.env` and fill it in. Only `D1_DATABASE_ID` is
-   required. Set `APP_HOSTNAME` (e.g. `repos.example.com`) to serve the app on
-   your own domain instead of workers.dev.
-3. Apply the migrations and deploy:
+3. **Fill in `.env`:** copy `.env.example` to `.env` and set `D1_DATABASE_ID` and
+   `APP_HOSTNAME`. These only affect deploys; local development keeps using its
+   own database.
+4. **Set up Cloudflare Access:** in Zero Trust, add a self-hosted application for
+   `<APP_HOSTNAME>/admin` and `<APP_HOSTNAME>/api/admin` that allows only you.
+   Note your team domain (e.g. `yourteam.cloudflareaccess.com`) and the
+   application's *Application Audience (AUD) tag*.
+5. **Write the Worker's secrets** to a file next to `.dev.vars`, say
+   `.dev.vars.production` (gitignored): copy `.dev.vars` and set
+   `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` to the values from step 4. All five
+   secrets must be in it, because a Worker can't be created without them:
+   `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`,
+   `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`.
+6. **Deploy**, applying the migrations first:
 
    ```powershell
    npx cf d1 migrations apply <D1_DATABASE_ID> --dir migrations
-   npm run deploy
+   npm run deploy -- --secrets-file .dev.vars.production
    ```
 
-4. Put Cloudflare Access in front of `/admin` and `/api/admin` (one Access
-   application covering both paths, allowing only you), then set the Worker's
-   secrets with `npx cf workers secrets update <NAME>` from the project folder:
-   - `ACCESS_TEAM_DOMAIN`: e.g. `yourteam.cloudflareaccess.com`
-   - `ACCESS_AUD`: the Access application's *Application Audience (AUD) tag*
-   - `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: from
-     [Connect GitHub](#connect-github). Use the converted key that
-     `npm run setup:github` saved in `.dev.vars`.
-   - `GITHUB_WEBHOOK_SECRET`: optional, for instant updates. Any random string;
-     enter the same one in the GitHub App's webhook settings, with the webhook
-     URL `https://<your host>/webhook`.
+   Then delete `.dev.vars.production`; the secrets now live on the Worker. To
+   change one later, run `npx cf workers secrets update <NAME>` from the project
+   folder.
+7. **Optional, for instant updates:** in the GitHub App's settings, turn on the
+   webhook with the URL `https://<APP_HOSTNAME>/webhook` and the
+   `GITHUB_WEBHOOK_SECRET` from your secrets file, and subscribe to the
+   *Repository* event. Without it, the 6-hourly sync picks up changes.
 
-   Until the Access secrets are set, the admin API refuses every request that
-   isn't from localhost.
+If the Access secrets are ever empty, the deployed admin API refuses every
+request.
 
-To deploy from GitHub Actions instead, set these in your repository (Settings →
-Secrets and variables → Actions):
+### Deploying from GitHub Actions
 
-- secrets `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`: an account API
-  token with **Workers Scripts: Edit** and **D1: Edit**;
-- variable `D1_DATABASE_ID`, and optionally `APP_HOSTNAME`,
+After the first deploy, GitHub Actions can take over. In your repository
+(Settings → Secrets and variables → Actions), set:
+
+- secrets `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`: an API token with
+  **Account › Workers Scripts › Edit**, **Account › D1 › Edit**, and
+  **Zone › Workers Routes › Edit** for your domain's zone (needed to attach the
+  custom domain);
+- variables `D1_DATABASE_ID` and `APP_HOSTNAME`, and optionally
   `PREVIEW_ACCESS_TEAM_DOMAIN` and `PREVIEW_ACCESS_AUD` (see
-  [Review apps](#review-apps)).
+  [Review apps](#review-apps)). Repository variables work for everything; the
+  deploy also reads variables set on the `production` environment.
 
-The deploy and review-app workflows only run in a repository where
-`D1_DATABASE_ID` is set, so a fork that doesn't deploy just runs CI.
+Without the two secrets, the deploy and review-app workflows do nothing, so a
+fork that doesn't deploy just runs CI. With the secrets but a missing variable,
+they fail and say which one to set.
 
 ## Deploying
 
@@ -126,18 +142,21 @@ drop them in a later change). You can also run it from the Actions tab
 (*Deploy → Run workflow*).
 
 To deploy by hand instead, signed in with `npx cf auth login` and with your
-settings in `.env`, run the two commands in step 3 above.
+settings in `.env`:
 
-The Worker's secrets (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
-`GITHUB_WEBHOOK_SECRET`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`) are set on the
-Worker once and aren't part of the deploy.
+```powershell
+npx cf d1 migrations apply <D1_DATABASE_ID> --dir migrations
+npm run deploy
+```
+
+The Worker's secrets are set once, on the first deploy, and aren't part of later
+deploys.
 
 ## Review apps
 
 Every pull request gets its own copy of the app at
 `https://pr-<number>.<APP_HOSTNAME>`, updated on each push (the workflow
-comments the link on the pull request). Without `APP_HOSTNAME`, it gets a
-workers.dev Preview URL instead, shown in the workflow's log. Each one:
+comments the link on the pull request). Each one:
 
 - is a [Worker Preview](https://developers.cloudflare.com/workers/previews/) of
   `repo-groups`, so production is untouched;
@@ -153,8 +172,9 @@ workers.dev Preview URL instead, shown in the workflow's log. Each one:
 Closing or merging the pull request deletes the Preview and its database.
 
 The workflow (`.github/workflows/preview.yml`) uses the same secrets and
-variables as the deploy. Pull requests from forks are skipped; CI still checks
-them.
+variables as the deploy, but reads the variables from the repository only, not
+from the `production` environment. Pull requests from forks are skipped; CI
+still checks them.
 
 To do the same by hand (signed in with `npx cf auth login`, settings in `.env`):
 
@@ -202,8 +222,9 @@ across reloads and covers deleting a whole group tree.
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `npx tsc -b` before opening one; CI
-runs the same check and a build. To report a security problem, see
+Issues and pull requests are welcome. Run `npm run typecheck` before opening
+one (it generates the Worker types, then runs `tsc -b`); CI runs the same check
+and a build. To report a security problem, see
 [SECURITY.md](SECURITY.md).
 
 ## License

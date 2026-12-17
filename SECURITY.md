@@ -6,7 +6,11 @@ with that are taken seriously.
 ## Reporting a vulnerability
 
 Please report it privately through GitHub: open the repository's **Security**
-tab and choose **Report a vulnerability**. Don't open a public issue.
+tab and choose **Report a vulnerability**. Don't put the details in a public
+issue.
+
+If that button isn't there, open an issue that only asks for a private way to
+send a security report, without any details, and you'll get one.
 
 Useful things to include: what an attacker could see or change, and the steps or
 request that shows it.

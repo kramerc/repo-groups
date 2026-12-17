@@ -24,8 +24,8 @@ try {
 }
 
 const WORKER = 'repo-groups';
-// Optional custom domain; without one, cf prints the workers.dev Preview URL.
-const HOST = process.env.APP_HOSTNAME?.trim() || null;
+// Previews are served at <name>.<APP_HOSTNAME>; cloudflare.config.ts requires it.
+const HOST = process.env.APP_HOSTNAME?.trim();
 
 function cf(args, { env, allowFail = false, inherit = false } = {}) {
   const r = spawnSync(process.execPath, [cfBin, ...args], {
@@ -50,6 +50,10 @@ function findDb(dbName) {
 }
 
 const [command, name] = process.argv.slice(2);
+if (command === 'up' && !HOST) {
+  console.error('Set APP_HOSTNAME in .env or the environment: previews are served at <name>.<APP_HOSTNAME>.');
+  process.exit(1);
+}
 if (!['up', 'down'].includes(command) || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name ?? '')) {
   console.error('Usage: node scripts/review-app.mjs up|down <name>   (name like pr-12)');
   process.exit(1);
@@ -66,7 +70,7 @@ if (command === 'up') {
   // Seeded once per database, so changes made while reviewing survive later pushes.
   cf(['d1', 'migrations', 'apply', id, '--dir', 'seed', '--table', 'seed_runs'], { inherit: true });
   cf(['previews', 'deploy', '--preview-name', name], { env: { PREVIEW_DB_ID: id }, inherit: true });
-  console.log(HOST ? `Review app: https://${name}.${HOST}` : 'Review app deployed: its URL is in the output above.');
+  console.log(`Review app: https://${name}.${HOST}`);
 } else {
   const del = cf(['previews', 'delete', name, '--worker', WORKER, '--force'], { allowFail: true, inherit: true });
   if (!del.ok) console.log(`No Preview named ${name} to delete (or it was already gone).`);

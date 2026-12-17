@@ -9,14 +9,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const cfBin = join(dirname(require.resolve('cf/package.json')), 'bin', 'cf');
 
-// Must match the database ID cloudflare.config.ts uses: D1_DATABASE_ID from the
-// environment or .env, or the same local-only fallback.
-try {
-  process.loadEnvFile(join(root, '.env'));
-} catch {
-  // No .env file: use the fallback.
-}
-const LOCAL_DB_ID = process.env.D1_DATABASE_ID?.trim() || '00000000-0000-0000-0000-000000000000';
+// Must match LOCAL_DB_ID in cloudflare.config.ts. Local development always uses
+// this ID, whatever .env says, so filling in .env to deploy doesn't switch it to
+// a new, empty local database.
+const LOCAL_DB_ID = '00000000-0000-0000-0000-000000000000';
 
 function cf(...args) {
   const r = spawnSync(process.execPath, [cfBin, ...args, '--local'], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
