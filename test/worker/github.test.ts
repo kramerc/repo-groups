@@ -98,7 +98,8 @@ describe('syncRepos', () => {
   });
 
   it('updates repos that changed and hides repos that disappeared', async () => {
-    // Each sync stamps rows with its start time, so keep the syncs apart.
+    // The faked clock stands still, and a sync marks a repo gone only when its
+    // synced_at is older than the sync's own timestamp, so move the clock between syncs.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T00:00:00Z') });
     const later = () => vi.setSystemTime(Date.now() + 60_000);
     fakeGitHub([{ id: 1, login: 'me', repos: [ghRepo('A'), ghRepo('B')] }]);
@@ -169,8 +170,14 @@ describe('syncRepos', () => {
   it('writes repos in chunks', async () => {
     const many = Array.from({ length: 320 }, (_, i) => ghRepo(`R${String(i).padStart(3, '0')}`));
     fakeGitHub([{ id: 1, login: 'me', repos: many }]);
+    const batch = vi.spyOn(db, 'batch');
     const result = await syncRepos(asD1(db), cfg, 'manual');
     expect(result.repoCount).toBe(320);
     expect(db.query('SELECT count(*) AS n FROM repos')[0]).toEqual({ n: 320 });
+
+    // D1 limits statement size, so 320 repos go in three upserts of at most 150.
+    const upserts = batch.mock.calls[0][0].filter((stmt) => stmt.sql.trimStart().startsWith('INSERT INTO repos'));
+    const sizes = upserts.map((stmt) => JSON.parse(stmt.params[1] as string).length);
+    expect(sizes).toEqual([150, 150, 20]);
   });
 });

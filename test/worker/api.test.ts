@@ -308,7 +308,8 @@ describe('POST /api/admin/memberships', () => {
     });
     expect(res.data).toEqual({ ok: true, changed: true });
     expect(membersOf(9)).toContain('R_demo_01');
-    expect((await state()).undoable?.label).toBe('Add 2 repos to “Open source”');
+    // R_demo_28 was already there, so only one repo is added.
+    expect((await state()).undoable?.label).toBe('Add 1 repo to “Open source”');
     await undo();
     expect(membersOf(9)).not.toContain('R_demo_01');
     expect(membersOf(9)).toContain('R_demo_28');
@@ -352,6 +353,10 @@ describe('POST /api/admin/memberships', () => {
     [{ action: 'move', repoIds: ['R_demo_01'], fromGroupId: 9, groupId: 9 }, 400, 'Those repos are already there.'],
     [{ action: 'move', repoIds: ['R_demo_01'], fromGroupId: 999, groupId: 9 }, 404, 'That group no longer exists.'],
     [{ action: 'copy', repoIds: ['R_demo_01'], groupId: 9 }, 400, 'Unknown action.'],
+    [{ action: 'add', repoIds: ['R_demo_01'] }, 400, 'Bad group id.'],
+    [{ action: 'add', repoIds: ['R_demo_01'], groupId: '9' }, 400, 'Bad group id.'],
+    [{ action: 'move', repoIds: ['R_demo_01'], groupId: 9 }, 400, 'Bad group id.'],
+    [{ action: 'remove', repoIds: ['R_demo_01'], fromGroupId: 1.5 }, 400, 'Bad group id.'],
   ])('rejects %#', async (body, status, error) => {
     expect(await w.admin.post('/memberships', body)).toMatchObject({ status, data: { error } });
   });
@@ -390,6 +395,37 @@ describe('POST /api/admin/sync', () => {
     expect(res.status).toBe(200);
     expect(res.data).toMatchObject({ ok: false, error: expect.any(String) });
     expect(db.query('SELECT trigger FROM sync_runs')).toEqual([{ trigger: 'manual' }]);
+  });
+});
+
+describe('pull request previews', () => {
+  const assets = { fetch: vi.fn(async (req: Request) => new Response(`asset ${new URL(req.url).pathname}`)) };
+
+  it('ask search engines not to index anything, pages included', async () => {
+    const preview = testWorker(db, { IS_PREVIEW: 'true' });
+    (preview.env as unknown as { ASSETS: typeof assets }).ASSETS = assets;
+
+    const api = await preview.request('GET', '/api/public/state');
+    expect(api.status).toBe(200);
+    expect(api.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    const page = await preview.request('GET', '/admin');
+    expect(page.data).toBe('asset /admin');
+    expect(page.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+  });
+
+  it('don’t hand unknown API paths to the assets', async () => {
+    const preview = testWorker(db, { IS_PREVIEW: 'true' });
+    (preview.env as unknown as { ASSETS: typeof assets }).ASSETS = assets;
+    assets.fetch.mockClear();
+    expect(await preview.request('GET', '/api/nope')).toMatchObject({ status: 404, data: { error: 'Not found.' } });
+    expect(assets.fetch).not.toHaveBeenCalled();
+  });
+
+  it('production adds no header and answers unknown paths with 404', async () => {
+    const res = await w.request('GET', '/api/public/state');
+    expect(res.headers.get('x-robots-tag')).toBeNull();
+    expect(await w.request('GET', '/somewhere')).toMatchObject({ status: 404, data: { error: 'Not found.' } });
   });
 });
 

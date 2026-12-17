@@ -47,20 +47,20 @@ describe('api', () => {
   });
 
   it.each([
-    ['changes', () => api.changes(), 'GET', '/changes', undefined],
-    ['updateGroup', () => api.updateGroup(3, { name: 'X' }), 'PATCH', '/groups/3', { name: 'X' }],
-    ['moveGroup', () => api.moveGroup(3, 1, null), 'POST', '/groups/3/move', { parentId: 1, beforeId: null }],
-    ['deleteGroup', () => api.deleteGroup(3), 'DELETE', '/groups/3', undefined],
+    ['changes', 'GET', '/changes', () => api.changes(), undefined],
+    ['updateGroup', 'PATCH', '/groups/3', () => api.updateGroup(3, { name: 'X' }), { name: 'X' }],
+    ['moveGroup', 'POST', '/groups/3/move', () => api.moveGroup(3, 1, null), { parentId: 1, beforeId: null }],
+    ['deleteGroup', 'DELETE', '/groups/3', () => api.deleteGroup(3), undefined],
     [
       'repos',
-      () => api.repos({ action: 'add', repoIds: ['r'], groupId: 1 }),
       'POST',
       '/memberships',
+      () => api.repos({ action: 'add', repoIds: ['r'], groupId: 1 }),
       { action: 'add', repoIds: ['r'], groupId: 1 },
     ],
-    ['undo', () => api.undo(), 'POST', '/undo', undefined],
-    ['sync', () => api.sync(), 'POST', '/sync', undefined],
-  ])('%s calls %s %s', async (_name, run, method, path, body) => {
+    ['undo', 'POST', '/undo', () => api.undo(), undefined],
+    ['sync', 'POST', '/sync', () => api.sync(), undefined],
+  ])('%s calls %s %s', async (_name, method, path, run, body) => {
     at('/admin');
     fetchMock.mockResolvedValue(json({}));
     await run();

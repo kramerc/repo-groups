@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-import { fireEvent, screen, waitFor, within } from '@testing-library/preact';
+import { createEvent, fireEvent, screen, waitFor, within } from '@testing-library/preact';
 import { describe, expect, it, vi } from 'vitest';
 import { createDb } from '../helpers/d1';
-import { createEvent, fireEvent as fire } from '@testing-library/preact';
-import { flush, go, groupNames, renderApp } from './setup';
+import { flush, go, groupNames, mutations, renderApp } from './setup';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Groups' }));
 const repoList = () => within(screen.getByRole('list', { name: 'Repositories' }));
@@ -102,10 +101,14 @@ describe('admin page', () => {
   });
 
   it('cancels a new group with Escape', async () => {
-    const { db } = await renderApp();
+    const { db, fetchMock } = await renderApp();
     fireEvent.click(sidebar().getByRole('button', { name: 'New top-level group' }));
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'New group name' }), { key: 'Escape' });
+    const input = screen.getByRole('textbox', { name: 'New group name' });
+    fireEvent.input(input, { target: { value: 'Games' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('textbox', { name: 'New group name' })).toBeNull();
+    await flush();
+    expect(mutations(fetchMock)).toEqual([]);
     expect(groupNames(db)).toHaveLength(9);
   });
 
@@ -130,11 +133,13 @@ describe('admin page', () => {
   });
 
   it('edits a description, and Escape cancels an edit', async () => {
-    const { db } = await renderApp({ hash: '#/g/personal' });
+    const { db, fetchMock } = await renderApp({ hash: '#/g/personal' });
     fireEvent.click(screen.getByRole('button', { name: 'Edit description' }));
     let input = screen.getByRole('textbox', { name: 'description' });
     fireEvent.input(input, { target: { value: 'Mine' } });
     fireEvent.keyDown(input, { key: 'Escape' });
+    await flush();
+    expect(mutations(fetchMock)).toEqual([]);
     expect(db.query('SELECT description FROM groups WHERE id = 6')).toEqual([{ description: null }]);
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'Edit description' }), { key: 'Enter' });
@@ -178,10 +183,12 @@ describe('admin page', () => {
   });
 
   it('deletes a group after confirming, and goes to its parent', async () => {
-    const { db } = await renderApp({ hash: '#/g/personal/homelab' });
+    const { db, fetchMock } = await renderApp({ hash: '#/g/personal/homelab' });
     const confirm = vi.fn((_message: string) => false);
     vi.stubGlobal('confirm', confirm);
     fireEvent.click(screen.getByRole('button', { name: 'Delete group' }));
+    await flush();
+    expect(mutations(fetchMock)).toEqual([]);
     expect(groupNames(db)).toContain('Homelab');
 
     confirm.mockReturnValue(true);
@@ -392,7 +399,7 @@ describe('admin page', () => {
     const at = (el: Element, type: 'dragOver' | 'drop', dt: object, clientY: number) => {
       const ev = createEvent[type](el, { dataTransfer: dt });
       Object.defineProperty(ev, 'clientY', { value: clientY });
-      fire(el, ev);
+      fireEvent(el, ev);
     };
     const row = (id: number) => db.query<{ parent_id: number | null; position: number }>('SELECT parent_id, position FROM groups WHERE id = ?', id)[0];
 

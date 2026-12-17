@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import { createDb } from '../helpers/d1';
-import { renderApp } from './setup';
+import { flush, mutations, renderApp } from './setup';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Groups' }));
 
@@ -42,11 +42,13 @@ describe('public page', () => {
   });
 
   it('ignores clicks and editing shortcuts on repos', async () => {
-    await renderApp({ path: '/' });
+    const { fetchMock } = await renderApp({ path: '/' });
     const row = within(screen.getByRole('list', { name: 'Repositories' })).getAllByRole('listitem')[0];
     fireEvent.click(row);
     fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    await flush();
+    expect(mutations(fetchMock)).toEqual([]);
     expect(screen.queryByText(/selected$/)).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
     fireEvent.keyDown(document.body, { key: '/' });

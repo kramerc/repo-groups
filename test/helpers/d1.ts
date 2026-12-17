@@ -17,26 +17,43 @@ interface Result {
   meta: { changes: number; last_row_id: number };
 }
 
+/** Converts a bound value the way D1 does, which rejects undefined and stores booleans as 1 and 0. */
+function d1Value(value: unknown): SQLInputValue {
+  if (value === undefined) throw new Error(`D1_TYPE_ERROR: Type 'undefined' not supported for value 'undefined'`);
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  return value as SQLInputValue;
+}
+
 class Statement {
   constructor(
     private readonly db: DatabaseSync,
-    private readonly sql: string,
-    private readonly params: SQLInputValue[] = [],
+    /** Exposed so tests can see what the Worker sends to the database. */
+    readonly sql: string,
+    readonly params: SQLInputValue[] = [],
   ) {}
 
   bind(...params: unknown[]): Statement {
-    return new Statement(this.db, this.sql, params.map((p) => (p === undefined ? null : (p as SQLInputValue))));
+    return new Statement(this.db, this.sql, params.map(d1Value));
   }
 
   /** Runs the statement now; used directly and from batch(). */
   exec(): Result {
     const stmt = this.db.prepare(this.sql);
     if (stmt.columns().length) {
+      // Reads, and writes with RETURNING. Count what this statement changed, as D1
+      // does: zero for a plain SELECT, the affected rows for INSERT … RETURNING.
+      const before = this.totalChanges();
       const results = stmt.all(...this.params).map((r) => ({ ...r }));
-      return { results, success: true, meta: { changes: 0, last_row_id: 0 } };
+      const changes = this.totalChanges() - before;
+      const lastRowId = changes ? Number(this.db.prepare('SELECT last_insert_rowid() AS id').get()!.id) : 0;
+      return { results, success: true, meta: { changes, last_row_id: lastRowId } };
     }
     const info = stmt.run(...this.params);
     return { results: [], success: true, meta: { changes: Number(info.changes), last_row_id: Number(info.lastInsertRowid) } };
+  }
+
+  private totalChanges(): number {
+    return Number(this.db.prepare('SELECT total_changes() AS n').get()!.n);
   }
 
   async first<T = Row>(column?: string): Promise<T | null> {

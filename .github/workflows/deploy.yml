@@ -63,6 +63,11 @@ jobs:
       - name: Typecheck
         if: steps.settings.outputs.enabled == 'true'
         run: npm run typecheck
+      # Deploys don't wait for CI, so check main again here: two pull requests can
+      # each pass alone and still break the tests once both are merged.
+      - name: Test
+        if: steps.settings.outputs.enabled == 'true'
+        run: npm test
       # Before the deploy, so the new code never runs against an old schema.
       # Migrations must therefore keep working with the code that's still live.
       - name: Apply database migrations

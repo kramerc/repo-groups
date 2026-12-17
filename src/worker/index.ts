@@ -142,6 +142,12 @@ function idParam(raw: string): number {
   return id;
 }
 
+/** A group id from a JSON body; anything else is a bad request, not a database error. */
+function idField(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) throw fail(400, 'Bad group id.');
+  return value;
+}
+
 // ---------------------------------------------------------------- state
 
 app.get('/state', async (c) => c.json(await loadState(c.env)));
@@ -411,7 +417,7 @@ app.post('/memberships', async (c) => {
   let label: string;
 
   if (body.action === 'add' || body.action === 'move') {
-    const target = await getGroup(db, body.groupId);
+    const target = await getGroup(db, idField(body.groupId));
     if (body.action === 'move' && body.fromGroupId === body.groupId) throw fail(400, 'Those repos are already there.');
     const already = new Set((await inGroup(target.id)).map((m) => m.repo_node_id));
     const toAdd = ids.filter((r) => !already.has(r));
@@ -420,7 +426,7 @@ app.post('/memberships', async (c) => {
       undo.push(deleteMembershipsJson(target.id, toAdd));
     }
     if (body.action === 'move') {
-      const source = await getGroup(db, body.fromGroupId);
+      const source = await getGroup(db, idField(body.fromGroupId));
       const present = await inGroup(source.id);
       if (present.length) {
         mutations.push(deleteMembershipsJson(source.id, present.map((m) => m.repo_node_id)));
@@ -428,10 +434,11 @@ app.post('/memberships', async (c) => {
       }
       label = `Move ${plural(ids.length, 'repo')} from “${source.name}” to “${target.name}”`;
     } else {
-      label = `Add ${plural(ids.length, 'repo')} to “${target.name}”`;
+      // Count only the repos that weren't there yet, as remove counts what it removed.
+      label = `Add ${plural(toAdd.length, 'repo')} to “${target.name}”`;
     }
   } else if (body.action === 'remove') {
-    const source = await getGroup(db, body.fromGroupId);
+    const source = await getGroup(db, idField(body.fromGroupId));
     const present = await inGroup(source.id);
     if (present.length) {
       mutations.push(deleteMembershipsJson(source.id, present.map((m) => m.repo_node_id)));

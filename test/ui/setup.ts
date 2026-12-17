@@ -38,3 +38,9 @@ export async function go(hash: string) {
 export const flush = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 
 export const groupNames = (db: TestD1) => db.query<{ name: string }>('SELECT name FROM groups ORDER BY id').map((g) => g.name);
+
+/** The non-GET requests the app has sent, as "METHOD /path". */
+export const mutations = (fetchMock: { mock: { calls: unknown[][] } }) =>
+  fetchMock.mock.calls
+    .map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${String(url)}`)
+    .filter((call) => !call.startsWith('GET '));
