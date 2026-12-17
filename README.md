@@ -1,5 +1,8 @@
 # repo-groups
 
+[![CI](https://github.com/kramerc/repo-groups/actions/workflows/ci.yml/badge.svg)](https://github.com/kramerc/repo-groups/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/kramerc/repo-groups/graph/badge.svg)](https://codecov.io/gh/kramerc/repo-groups)
+
 GitLab-style nested groups for GitHub repos. A Cloudflare Worker serves the app
 and an API, and groups live in D1. You organize everything in the UI: there is
 no config file to edit.
@@ -19,6 +22,28 @@ npm run dev        # http://localhost:5173
 
 Everything runs on your machine: the Worker runs in workerd through the
 Cloudflare Vite plugin, with a local D1 database in `.cloudflare/state`.
+
+## Tests
+
+```powershell
+npm test               # run the suite once
+npm run test:watch     # re-run on changes
+npm run test:coverage  # with a coverage report in coverage/
+```
+
+The tests run in Node with [Vitest](https://vitest.dev), with no Cloudflare
+account or local Worker runtime needed:
+
+- **Worker** (`test/worker/`): the API, sync, webhooks, Access checks and cron,
+  against a real SQLite database built from `migrations/` (Node's built-in
+  `node:sqlite` stands in for D1; see `test/helpers/d1.ts`). GitHub and
+  Cloudflare Access are faked, with RSA keys generated per run.
+- **UI** (`test/ui/`): the whole app rendered in happy-dom, its requests sent
+  straight into the Worker over the same in-memory database, so a click goes all
+  the way to SQL and back.
+- **Logic** (`test/client/`, `test/shared/`): the model, visibility rules and helpers.
+
+CI uploads coverage to [Codecov](https://codecov.io/gh/kramerc/repo-groups).
 
 ## Connect GitHub
 
@@ -216,16 +241,19 @@ across reloads and covers deleting a whole group tree.
 | `scripts/setup-github.mjs` | Saves the App ID and key to `.dev.vars` |
 | `scripts/review-app.mjs` | Creates and deletes pull request review apps |
 | `.github/workflows/preview.yml` | Runs it for each pull request |
-| `.github/workflows/ci.yml` | Type-checks and builds every pull request |
+| `.github/workflows/ci.yml` | Type-checks, tests and builds every pull request |
 | `.github/workflows/deploy.yml` | Deploys production on each push to main |
 | `src/client/` | UI (Preact): sidebar tree, repo list, palette |
 | `src/shared/types.ts` | Types shared by both |
+| `test/` | Tests (Vitest); `test/helpers/` has the D1, GitHub and key fakes |
+| `codecov.yml` | Codecov coverage checks for pull requests |
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `npm run typecheck` before opening
-one (it generates the Worker types, then runs `tsc -b`); CI runs the same check
-and a build. To report a security problem, see
+Issues and pull requests are welcome. Run `npm run typecheck` and `npm test`
+before opening one (typecheck generates the Worker types, then runs `tsc -b`,
+which covers the tests too); CI runs the same checks, uploads coverage to
+Codecov and builds. To report a security problem, see
 [SECURITY.md](SECURITY.md).
 
 ## License

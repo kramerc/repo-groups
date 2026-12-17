@@ -35,7 +35,7 @@ function b64url(data: string | ArrayBuffer): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function pkcs8Der(key: string): Uint8Array {
+function pkcs8Der(key: string): Uint8Array<ArrayBuffer> {
   if (key.includes('BEGIN RSA PRIVATE KEY')) {
     throw new Error('The private key is in the old PKCS#1 format. Run `npm run setup:github` to convert it.');
   }

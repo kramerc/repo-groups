@@ -1,5 +1,7 @@
-# Checks every pull request, including ones from forks: type-checks and builds.
-# Needs no secrets, so it's safe to run on code from outside this repository.
+# Checks every pull request, including ones from forks: type-checks, tests and
+# builds. Passes without any secrets, so it's safe to run on code from outside
+# this repository. Coverage goes to Codecov with the CODECOV_TOKEN secret; pull
+# requests from forks don't get the secret and upload without a token.
 name: CI
 
 on:
@@ -22,6 +24,14 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Test
+        run: npm run test:coverage
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage/lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
       # "ci" mode: a build that needs no deployment settings (cloudflare.config.ts
       # requires them only in "production" mode, which deploys use).
       - name: Build

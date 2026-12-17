@@ -9,6 +9,9 @@
     "preview": "vite preview",
     "deploy": "npm run build && cf deploy",
     "typecheck": "cf workers types && tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "cf-typegen": "cf workers types",
     "db:migrate": "node scripts/db.mjs migrate",
     "db:seed": "node scripts/db.mjs seed",
@@ -24,9 +27,13 @@
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
     "@preact/preset-vite": "^2.10.6",
+    "@testing-library/preact": "^3.2.6",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "cf": "^1.1.0",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
