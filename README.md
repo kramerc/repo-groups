@@ -4,7 +4,10 @@ GitLab-style nested groups for GitHub repos. A Cloudflare Worker serves the app
 and an API, and groups live in D1. You organize everything in the UI: there is
 no config file to edit.
 
-Planned home: `repos.kramerc.dev`, behind Cloudflare Access.
+It's a self-hosted, single-user app: you deploy your own copy to your
+Cloudflare account, point it at your GitHub account, and get a public page of
+your repos in groups plus an admin view, behind Cloudflare Access, for
+organizing them.
 
 ## Run it locally
 
@@ -25,7 +28,7 @@ anything else, and can't change anything.
 
 1. **Create the app** at <https://github.com/settings/apps/new>:
    - *GitHub App name*: anything unique, e.g. `repo-groups-<your username>`
-   - *Homepage URL*: `https://repos.kramerc.dev`
+   - *Homepage URL*: where you'll deploy it, e.g. `https://repos.example.com`
    - *Webhook*: untick **Active** (webhooks come with deploying)
    - *Permissions → Repository permissions → Metadata*: set to **Read-only**.
      Set it explicitly: with every permission at *No access* the app gets none.
@@ -70,6 +73,49 @@ A group shows on the public page as soon as it contains a public repo, directly
 or in a subgroup. To keep one off, open it in admin and tick **Hide from public
 page**; that hides its subgroups too.
 
+## Deploy your own
+
+You need a Cloudflare account, and optionally a domain on it.
+
+1. Create the production database and note its ID:
+   `npx cf auth login`, then `npx cf d1 create --name repo-groups`.
+2. Copy `.env.example` to `.env` and fill it in. Only `D1_DATABASE_ID` is
+   required. Set `APP_HOSTNAME` (e.g. `repos.example.com`) to serve the app on
+   your own domain instead of workers.dev.
+3. Apply the migrations and deploy:
+
+   ```powershell
+   npx cf d1 migrations apply <D1_DATABASE_ID> --dir migrations
+   npm run deploy
+   ```
+
+4. Put Cloudflare Access in front of `/admin` and `/api/admin` (one Access
+   application covering both paths, allowing only you), then set the Worker's
+   secrets with `npx cf workers secrets update <NAME>` from the project folder:
+   - `ACCESS_TEAM_DOMAIN`: e.g. `yourteam.cloudflareaccess.com`
+   - `ACCESS_AUD`: the Access application's *Application Audience (AUD) tag*
+   - `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`: from
+     [Connect GitHub](#connect-github). Use the converted key that
+     `npm run setup:github` saved in `.dev.vars`.
+   - `GITHUB_WEBHOOK_SECRET`: optional, for instant updates. Any random string;
+     enter the same one in the GitHub App's webhook settings, with the webhook
+     URL `https://<your host>/webhook`.
+
+   Until the Access secrets are set, the admin API refuses every request that
+   isn't from localhost.
+
+To deploy from GitHub Actions instead, set these in your repository (Settings →
+Secrets and variables → Actions):
+
+- secrets `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`: an account API
+  token with **Workers Scripts: Edit** and **D1: Edit**;
+- variable `D1_DATABASE_ID`, and optionally `APP_HOSTNAME`,
+  `PREVIEW_ACCESS_TEAM_DOMAIN` and `PREVIEW_ACCESS_AUD` (see
+  [Review apps](#review-apps)).
+
+The deploy and review-app workflows only run in a repository where
+`D1_DATABASE_ID` is set, so a fork that doesn't deploy just runs CI.
+
 ## Deploying
 
 Every push to `main` deploys production (`.github/workflows/deploy.yml`): it
@@ -77,15 +123,10 @@ type-checks, applies any new `migrations/` to the production D1 database, then
 runs `npm run deploy`. Migrations run before the new code goes live, so each one
 must also work with the code that's still deployed (add columns and tables;
 drop them in a later change). You can also run it from the Actions tab
-(*Deploy → Run workflow*). It uses the same two secrets as the review apps,
-below.
+(*Deploy → Run workflow*).
 
-To deploy by hand instead (signed in with `npx cf auth login`):
-
-```powershell
-npx cf d1 migrations apply a90e658e-ba15-41f8-b4e6-271f20caa227 --dir migrations
-npm run deploy
-```
+To deploy by hand instead, signed in with `npx cf auth login` and with your
+settings in `.env`, run the two commands in step 3 above.
 
 The Worker's secrets (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
 `GITHUB_WEBHOOK_SECRET`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`) are set on the
@@ -94,28 +135,31 @@ Worker once and aren't part of the deploy.
 ## Review apps
 
 Every pull request gets its own copy of the app at
-`https://pr-<number>.repos.kramerc.dev`, updated on each push (the workflow
-comments the link on the pull request). Each one:
+`https://pr-<number>.<APP_HOSTNAME>`, updated on each push (the workflow
+comments the link on the pull request). Without `APP_HOSTNAME`, it gets a
+workers.dev Preview URL instead, shown in the workflow's log. Each one:
 
 - is a [Worker Preview](https://developers.cloudflare.com/workers/previews/) of
   `repo-groups`, so production is untouched;
 - has its own D1 database (`repo-groups-pr-<number>`), migrated and loaded with
   `seed/seed.sql` once, so edits you make while reviewing survive later pushes;
 - has no GitHub App credentials, so it never sees your real repos, and no cron;
-- sits behind the Cloudflare Access app *Repo groups previews*
-  (`*.repos.kramerc.dev`, your email only), and the Worker checks that app's
-  token on `/api/admin` as it does in production.
+- should sit behind its own Cloudflare Access app covering
+  `*.<APP_HOSTNAME>` and allowing only you. Set the repository variables
+  `PREVIEW_ACCESS_TEAM_DOMAIN` and `PREVIEW_ACCESS_AUD` to it, and the Worker
+  checks that app's token on `/api/admin` as it does in production. Without
+  them, a preview's admin API refuses everyone.
 
 Closing or merging the pull request deletes the Preview and its database.
 
-The workflow (`.github/workflows/preview.yml`) needs two repository secrets:
-`CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN`: an account API token with
-**Workers Scripts: Edit** and **D1: Edit**. Pull requests from forks are skipped.
+The workflow (`.github/workflows/preview.yml`) uses the same secrets and
+variables as the deploy. Pull requests from forks are skipped; CI still checks
+them.
 
-To do the same by hand (signed in with `npx cf auth login`):
+To do the same by hand (signed in with `npx cf auth login`, settings in `.env`):
 
 ```powershell
-npm run review-app -- up my-test     # https://my-test.repos.kramerc.dev
+npm run review-app -- up my-test     # https://my-test.<APP_HOSTNAME>
 npm run review-app -- down my-test
 ```
 
@@ -141,7 +185,8 @@ across reloads and covers deleting a whole group tree.
 
 | Path | What |
 |---|---|
-| `cloudflare.config.ts` | Worker config: entrypoint and D1 binding |
+| `cloudflare.config.ts` | Worker config: entrypoint, D1 binding, domain |
+| `.env.example` | Deployment settings, copied to `.env` |
 | `migrations/` | D1 schema |
 | `seed/seed.sql` | Fake data for local development |
 | `scripts/db.mjs` | `db:migrate`, `db:seed`, `db:reset` |
@@ -150,6 +195,17 @@ across reloads and covers deleting a whole group tree.
 | `scripts/setup-github.mjs` | Saves the App ID and key to `.dev.vars` |
 | `scripts/review-app.mjs` | Creates and deletes pull request review apps |
 | `.github/workflows/preview.yml` | Runs it for each pull request |
+| `.github/workflows/ci.yml` | Type-checks and builds every pull request |
 | `.github/workflows/deploy.yml` | Deploys production on each push to main |
 | `src/client/` | UI (Preact): sidebar tree, repo list, palette |
 | `src/shared/types.ts` | Types shared by both |
+
+## Contributing
+
+Issues and pull requests are welcome. Run `npx tsc -b` before opening one; CI
+runs the same check and a build. To report a security problem, see
+[SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

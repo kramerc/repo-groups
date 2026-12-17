@@ -1,7 +1,11 @@
-# Review apps: every pull request gets its own Worker Preview at
-# https://pr-<number>.repos.kramerc.dev, with its own D1 database loaded with the
-# sample data. Cloudflare Access ("Repo groups previews") guards *.repos.kramerc.dev.
+# Review apps: every pull request gets its own Worker Preview, at
+# https://pr-<number>.<APP_HOSTNAME> when that repository variable is set, with its
+# own D1 database loaded with the sample data. A Cloudflare Access app should guard
+# *.<APP_HOSTNAME>; set PREVIEW_ACCESS_TEAM_DOMAIN and PREVIEW_ACCESS_AUD to it.
 # Closing or merging the pull request deletes both. See scripts/review-app.mjs.
+#
+# Like deploy.yml, runs only in a repository set up to deploy (D1_DATABASE_ID set),
+# and only for branches of this repository: forks don't get the secrets.
 name: Review app
 
 on:
@@ -19,12 +23,17 @@ concurrency:
 env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
+  PREVIEW_ACCESS_TEAM_DOMAIN: ${{ vars.PREVIEW_ACCESS_TEAM_DOMAIN }}
+  PREVIEW_ACCESS_AUD: ${{ vars.PREVIEW_ACCESS_AUD }}
   PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
 
 jobs:
   deploy:
     # Secrets aren't given to pull requests from forks; only build same-repo branches.
-    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      vars.D1_DATABASE_ID != '' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -38,16 +47,19 @@ jobs:
       - name: Create or update the review app
         run: node scripts/review-app.mjs up "$PREVIEW_NAME"
       - name: Comment the link
+        if: env.APP_HOSTNAME != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body \
-            "Review app: https://$PREVIEW_NAME.repos.kramerc.dev (sample data, behind Cloudflare Access). Updated for ${SHA:0:7}."
+            "Review app: https://$PREVIEW_NAME.$APP_HOSTNAME (sample data, behind Cloudflare Access). Updated for ${SHA:0:7}."
 
   cleanup:
-    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      vars.D1_DATABASE_ID != '' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

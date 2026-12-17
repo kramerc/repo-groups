@@ -1,12 +1,13 @@
 // Review apps: one Worker Preview per pull request, each with its own D1 database
 // loaded with the sample data from seed/.
 //
-//   node scripts/review-app.mjs up <name>     create or update pr-<n>.repos.kramerc.dev
+//   node scripts/review-app.mjs up <name>     create or update <name>.<APP_HOSTNAME>
 //   node scripts/review-app.mjs down <name>   delete the Preview and its database
 //
 // <name> is the Preview name, e.g. pr-12. The GitHub workflow in
 // .github/workflows/preview.yml runs this for every pull request; you can also
-// run it yourself (signed in with `npx cf auth login`).
+// run it yourself (signed in with `npx cf auth login`), with the settings from
+// .env (see .env.example).
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -16,8 +17,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const cfBin = join(dirname(require.resolve('cf/package.json')), 'bin', 'cf');
 
+try {
+  process.loadEnvFile(join(root, '.env'));
+} catch {
+  // No .env file: settings come from the environment.
+}
+
 const WORKER = 'repo-groups';
-const HOST = 'repos.kramerc.dev';
+// Optional custom domain; without one, cf prints the workers.dev Preview URL.
+const HOST = process.env.APP_HOSTNAME?.trim() || null;
 
 function cf(args, { env, allowFail = false, inherit = false } = {}) {
   const r = spawnSync(process.execPath, [cfBin, ...args], {
@@ -58,7 +66,7 @@ if (command === 'up') {
   // Seeded once per database, so changes made while reviewing survive later pushes.
   cf(['d1', 'migrations', 'apply', id, '--dir', 'seed', '--table', 'seed_runs'], { inherit: true });
   cf(['previews', 'deploy', '--preview-name', name], { env: { PREVIEW_DB_ID: id }, inherit: true });
-  console.log(`Review app: https://${name}.${HOST}`);
+  console.log(HOST ? `Review app: https://${name}.${HOST}` : 'Review app deployed: its URL is in the output above.');
 } else {
   const del = cf(['previews', 'delete', name, '--worker', WORKER, '--force'], { allowFail: true, inherit: true });
   if (!del.ok) console.log(`No Preview named ${name} to delete (or it was already gone).`);

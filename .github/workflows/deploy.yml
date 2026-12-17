@@ -1,6 +1,9 @@
 # Production: every push to main migrates the production D1 database and deploys
-# the Worker to https://repos.kramerc.dev. Pull requests get review apps instead
-# (see preview.yml).
+# the Worker. Pull requests get review apps instead (see preview.yml).
+#
+# Runs only in a repository set up to deploy: it needs the D1_DATABASE_ID
+# repository variable (APP_HOSTNAME is optional) and the CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID secrets. Forks without them skip it.
 name: Deploy
 
 on:
@@ -19,15 +22,16 @@ concurrency:
 env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  # Must match DB_ID in cloudflare.config.ts.
-  DB_ID: a90e658e-ba15-41f8-b4e6-271f20caa227
+  D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+  APP_HOSTNAME: ${{ vars.APP_HOSTNAME }}
 
 jobs:
   deploy:
+    if: vars.D1_DATABASE_ID != ''
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://repos.kramerc.dev
+      url: ${{ vars.APP_HOSTNAME && format('https://{0}', vars.APP_HOSTNAME) || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -40,6 +44,6 @@ jobs:
       # Before the deploy, so the new code never runs against an old schema.
       # Migrations must therefore keep working with the code that's still live.
       - name: Apply database migrations
-        run: npx cf d1 migrations apply "$DB_ID" --dir migrations
+        run: npx cf d1 migrations apply "$D1_DATABASE_ID" --dir migrations
       - name: Build and deploy
         run: npm run deploy

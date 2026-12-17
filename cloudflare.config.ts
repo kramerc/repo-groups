@@ -1,23 +1,38 @@
 import { bindings, defineConfig, triggers } from 'cf/config';
 import * as entrypoint from './src/worker/index.ts' with { type: 'cf-worker' };
 
-// The D1 database on Cloudflare. Local development keeps its own copy, under the
-// same ID, in .cloudflare/state. The npm db:* scripts use the same ID.
-export const DB_ID = 'a90e658e-ba15-41f8-b4e6-271f20caa227';
-
-// Pull request previews (review apps) are served at pr-<number>.repos.kramerc.dev,
-// behind their own Cloudflare Access app, "Repo groups previews".
-const PREVIEW_ACCESS_TEAM_DOMAIN = 'kramerc.cloudflareaccess.com';
-const PREVIEW_ACCESS_AUD = 'ddd17deb319b26e6d97bb3954ac5f45fd3879053bef402f56071bde9ee4e9522';
-
 // This file is evaluated by Node, but type-checked with the Worker's types.
-const shellEnv = (name: string): string | undefined =>
-  (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[name] || undefined;
+const nodeProcess = (globalThis as {
+  process?: { env: Record<string, string | undefined>; loadEnvFile?: (path?: string) => void };
+}).process;
+
+// Deployment settings come from the environment: from GitHub repository
+// variables in the workflows, or from a gitignored .env file when you run the
+// CLI yourself (see .env.example). Values already in the environment win.
+try {
+  nodeProcess?.loadEnvFile?.('.env');
+} catch {
+  // No .env file: fine for local development.
+}
+const setting = (name: string): string | undefined => nodeProcess?.env[name]?.trim() || undefined;
+
+// Any ID works for the local database, which lives in .cloudflare/state.
+// scripts/db.mjs uses the same fallback.
+const LOCAL_DB_ID = '00000000-0000-0000-0000-000000000000';
+
+// The production D1 database. Required to deploy; local development keeps its
+// own copy under the same ID.
+const DB_ID = setting('D1_DATABASE_ID') ?? LOCAL_DB_ID;
+
+// Optional custom domain, such as repos.example.com. Without one the Worker is
+// served on workers.dev. Pull request previews are served at
+// pr-<number>.<APP_HOSTNAME>.
+const APP_HOSTNAME = setting('APP_HOSTNAME');
 
 // Each preview gets its own throwaway D1 database, loaded with the sample data
 // from seed/. The preview workflow creates it and passes its ID in PREVIEW_DB_ID.
 function previewDbId(): string {
-  const id = shellEnv('PREVIEW_DB_ID');
+  const id = setting('PREVIEW_DB_ID');
   if (!id) throw new Error('Set PREVIEW_DB_ID to the preview’s D1 database ID (see .github/workflows/preview.yml).');
   return id;
 }
@@ -39,19 +54,20 @@ export default defineConfig(({ isPreview }) => ({
       // Shared with the GitHub App's webhook settings; checks deliveries to /webhook.
       GITHUB_WEBHOOK_SECRET: bindings.secret(),
       // Set GITHUB_API in the shell before `npm run dev` to point at a fake GitHub for tests.
-      GITHUB_API: bindings.text(shellEnv('GITHUB_API') ?? 'https://api.github.com'),
+      GITHUB_API: bindings.text(setting('GITHUB_API') ?? 'https://api.github.com'),
       // Cloudflare Access, which guards /admin and /api/admin. Set as secrets on the
       // deployed Worker only; left unset locally, the admin API answers only on localhost.
-      // Previews use the previews' own Access app, which covers the whole hostname.
-      ACCESS_TEAM_DOMAIN: isPreview ? bindings.text(PREVIEW_ACCESS_TEAM_DOMAIN) : bindings.secret(),
-      ACCESS_AUD: isPreview ? bindings.text(PREVIEW_ACCESS_AUD) : bindings.secret(),
+      // Previews use their own Access app, which covers the whole preview hostname;
+      // without PREVIEW_ACCESS_* settings, a preview's admin API refuses everyone.
+      ACCESS_TEAM_DOMAIN: isPreview ? bindings.text(setting('PREVIEW_ACCESS_TEAM_DOMAIN') ?? '') : bindings.secret(),
+      ACCESS_AUD: isPreview ? bindings.text(setting('PREVIEW_ACCESS_AUD') ?? '') : bindings.secret(),
     },
     // /admin is a page of the same single-page app.
     assets: { notFoundHandling: 'single-page-application' },
     // Re-sync every 6 hours; GitHub webhooks to /webhook cover changes in between.
     // Cron triggers only ever run production, and Preview uploads refuse them.
     triggers: isPreview ? undefined : [triggers.scheduled({ schedule: '0 */6 * * *' })],
-    // previews: true also serves pr-<number>.repos.kramerc.dev.
-    domains: [{ hostname: 'repos.kramerc.dev', production: true, previews: true }],
+    // previews: true also serves pr-<number>.<APP_HOSTNAME>.
+    domains: APP_HOSTNAME ? [{ hostname: APP_HOSTNAME, production: true, previews: true }] : undefined,
   },
 }));
