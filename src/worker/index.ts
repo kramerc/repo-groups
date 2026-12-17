@@ -468,6 +468,18 @@ app.post('/undo', async (c) => {
 const root = new Hono<{ Bindings: Env }>();
 root.onError(onError);
 
+const isPreview = (env: Env) => (env as unknown as Record<string, string | undefined>).IS_PREVIEW === 'true';
+
+// Pull request previews: keep them out of search results. They run the Worker
+// before assets (see cloudflare.config.ts), so this covers the pages too.
+root.use('*', async (c, next) => {
+  await next();
+  if (isPreview(c.env)) {
+    c.res = new Response(c.res.body, c.res);
+    c.res.headers.set('x-robots-tag', 'noindex, nofollow');
+  }
+});
+
 // Anyone: the public page's data. Cached briefly at the edge and in browsers.
 root.get('/api/public/state', async (c) => {
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
@@ -512,6 +524,13 @@ root.use('/api/admin/*', async (c, next) => {
   }
 });
 root.route('/api/admin', app);
+
+// Previews only: requests that aren't for the API go on to the built UI, which
+// production serves without running the Worker.
+root.all('*', async (c) => {
+  if (isPreview(c.env) && !c.req.path.startsWith('/api/')) return c.env.ASSETS.fetch(c.req.raw);
+  return c.json({ error: 'Not found.' }, 404);
+});
 
 export default {
   fetch: root.fetch,

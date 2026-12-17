@@ -1,6 +1,7 @@
 # Review apps: every pull request gets its own Worker Preview at
 # https://pr-<number>.<APP_HOSTNAME>, with its own D1 database loaded with the
-# sample data. A Cloudflare Access app should guard *.<APP_HOSTNAME>; set the
+# sample data. As in production, the public page is open and a Cloudflare Access
+# app should guard /admin and /api/admin on *.<APP_HOSTNAME>; set the
 # PREVIEW_ACCESS_TEAM_DOMAIN and PREVIEW_ACCESS_AUD variables to it.
 # Closing or merging the pull request deletes both. See scripts/review-app.mjs.
 #

@@ -56,6 +56,10 @@ export default defineConfig(({ isPreview, mode }) => {
       compatibilityDate: '2026-11-01',
       entrypoint,
       env: {
+        // The built UI, for previews, which run the Worker before serving assets.
+        ASSETS: bindings.assets(),
+        // "true" on pull request previews, which ask search engines not to index them.
+        IS_PREVIEW: bindings.text(isPreview ? 'true' : 'false'),
         DB: isPreview
           ? bindings.d1({ id: previewDbId(), name: 'repo-groups-preview' })
           : bindings.d1({ id: dbId, name: 'repo-groups' }),
@@ -70,13 +74,16 @@ export default defineConfig(({ isPreview, mode }) => {
         GITHUB_API: bindings.text(setting('GITHUB_API') ?? 'https://api.github.com'),
         // Cloudflare Access, which guards /admin and /api/admin. Set as secrets on the
         // deployed Worker only; left empty, the admin API answers only on localhost.
-        // Previews use their own Access app, which covers the whole preview hostname;
-        // without PREVIEW_ACCESS_* settings, a preview's admin API refuses everyone.
+        // Previews use their own Access app, on /admin and /api/admin of every preview
+        // hostname; without PREVIEW_ACCESS_* settings, a preview's admin API refuses
+        // everyone.
         ACCESS_TEAM_DOMAIN: isPreview ? bindings.text(setting('PREVIEW_ACCESS_TEAM_DOMAIN') ?? '') : bindings.secret(),
         ACCESS_AUD: isPreview ? bindings.text(setting('PREVIEW_ACCESS_AUD') ?? '') : bindings.secret(),
       },
-      // /admin is a page of the same single-page app.
-      assets: { notFoundHandling: 'single-page-application' },
+      // /admin is a page of the same single-page app. Previews run the Worker first on
+      // every request, so it can add a noindex header to the pages too; production
+      // serves assets directly.
+      assets: { notFoundHandling: 'single-page-application', runWorkerFirst: isPreview ? true : undefined },
       // Re-sync every 6 hours; GitHub webhooks to /webhook cover changes in between.
       // Cron triggers only ever run production, and Preview uploads refuse them.
       triggers: isPreview ? undefined : [triggers.scheduled({ schedule: '0 */6 * * *' })],
