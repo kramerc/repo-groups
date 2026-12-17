@@ -128,12 +128,15 @@ kbd {
   transition: opacity 0.15s;
 }
 .public-foot .admin-link:hover, .public-foot .admin-link:focus-visible { opacity: 1; background: var(--hover); }
+.brand-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand > svg { flex: none; }
 .brand-link {
+  flex: none; white-space: nowrap;
   margin-left: auto; font-size: 12px; font-weight: 500; color: var(--muted); text-decoration: none;
   padding: 2px 6px; border-radius: 5px;
 }
 .brand-link:hover { background: var(--hover); color: var(--text); }
-.nav-close { display: none; margin-left: auto; color: var(--muted); font-size: 14px; }
+.nav-close { display: none; flex: none; margin-left: auto; color: var(--muted); font-size: 14px; }
 .brand-link + .nav-close { margin-left: 4px; }
 .node .label.not-public { opacity: 0.6; }
 .vis-icon { display: inline-flex; color: var(--muted); }
@@ -349,7 +352,7 @@ select { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; 
     transition: transform 0.2s ease, visibility 0s linear 0.2s;
   }
   .nav-open .sidebar { transform: none; visibility: visible; transition: transform 0.2s ease; }
-  .nav-close { display: inline-flex; }
+  .nav-close { display: inline-flex; width: 32px; height: 32px; }
   .nav-backdrop {
     display: block; position: fixed; inset: 0; z-index: 24; background: rgb(0 0 0 / 0.3);
     opacity: 0; pointer-events: none; transition: opacity 0.2s;
