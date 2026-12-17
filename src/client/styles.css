@@ -54,7 +54,9 @@ kbd {
 .small { font-size: 12px; }
 .push { margin-left: auto; }
 
-.app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; }
+/* dvh, not vh: on mobile Safari 100vh is taller than the visible area, which
+   makes the page itself scroll and traps the inner sidebar/main scrollers. */
+.app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; height: 100dvh; }
 
 /* ------------------------------------------------------------ sidebar */
 
@@ -318,14 +320,14 @@ select { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; 
 .palette-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .palette-list li.active { background: var(--accent-soft); color: var(--accent-text); }
 
-.loading { display: grid; place-items: center; height: 100vh; gap: 12px; align-content: center; }
+.loading { display: grid; place-items: center; height: 100vh; height: 100dvh; gap: 12px; align-content: center; }
 
 /* ------------------------------------------------------------ mobile */
 
 .topbar, .nav-backdrop { display: none; }
 
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: 100dvh; }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .topbar {
     display: flex; align-items: center; gap: 8px;
     padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
