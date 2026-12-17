@@ -44,7 +44,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body \
-            "Review app: https://$PREVIEW_NAME.repos.kramerc.dev (sample data, behind Cloudflare Access). Updated for ${SHA:0:7}."
+            "**Review app:** [$PREVIEW_NAME.repos.kramerc.dev](https://$PREVIEW_NAME.repos.kramerc.dev) (sample data, behind Cloudflare Access). Updated for ${SHA:0:7}."
 
   cleanup:
     if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
