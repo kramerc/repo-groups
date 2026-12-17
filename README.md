@@ -70,6 +70,27 @@ A group shows on the public page as soon as it contains a public repo, directly
 or in a subgroup. To keep one off, open it in admin and tick **Hide from public
 page**; that hides its subgroups too.
 
+## Deploying
+
+Every push to `main` deploys production (`.github/workflows/deploy.yml`): it
+type-checks, applies any new `migrations/` to the production D1 database, then
+runs `npm run deploy`. Migrations run before the new code goes live, so each one
+must also work with the code that's still deployed (add columns and tables;
+drop them in a later change). You can also run it from the Actions tab
+(*Deploy → Run workflow*). It uses the same two secrets as the review apps,
+below.
+
+To deploy by hand instead (signed in with `npx cf auth login`):
+
+```powershell
+npx cf d1 migrations apply a90e658e-ba15-41f8-b4e6-271f20caa227 --dir migrations
+npm run deploy
+```
+
+The Worker's secrets (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`,
+`GITHUB_WEBHOOK_SECRET`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`) are set on the
+Worker once and aren't part of the deploy.
+
 ## Review apps
 
 Every pull request gets its own copy of the app at
@@ -129,10 +150,6 @@ across reloads and covers deleting a whole group tree.
 | `scripts/setup-github.mjs` | Saves the App ID and key to `.dev.vars` |
 | `scripts/review-app.mjs` | Creates and deletes pull request review apps |
 | `.github/workflows/preview.yml` | Runs it for each pull request |
+| `.github/workflows/deploy.yml` | Deploys production on each push to main |
 | `src/client/` | UI (Preact): sidebar tree, repo list, palette |
 | `src/shared/types.ts` | Types shared by both |
-
-## Next steps
-
-1. **Deploy:** `cf d1 create`, put the real ID in `cloudflare.config.ts`, attach
-   `repos.kramerc.dev`, put Cloudflare Access in front, then enable webhooks.
