@@ -24,6 +24,8 @@ export interface Actions {
   undo(): Promise<void>;
   openPalette(mode: PaletteMode): void;
   sync(): Promise<void>;
+  /** Include (and sync) or ignore an account the GitHub App was installed on. */
+  setAccount(login: string, status: 'included' | 'ignored'): Promise<void>;
 }
 
 export interface DropProps {

@@ -13,7 +13,7 @@ describe('public page', () => {
              VALUES ('2026-12-01', '2026-12-01T00:00:00Z', 'cron', 1, 32, '["demo-user"]', 0)`);
     const { fetchMock } = await renderApp({ path: '/', db });
     expect(fetchMock).toHaveBeenCalledWith('/api/public/state', expect.anything());
-    expect(screen.getByText('15 public repos by demo-user, organized into 3 groups.')).toBeTruthy();
+    expect(screen.getByText('15 public repos by demo-user and oss-collective, organized into 3 groups.')).toBeTruthy();
     await waitFor(() => expect(document.title).toBe('demo-user’s repos'));
     expect(sidebar().getByText('Other')).toBeTruthy();
     expect(sidebar().queryByText('Work')).toBeNull();

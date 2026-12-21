@@ -153,6 +153,8 @@ kbd {
 .visibility .switch input { accent-color: var(--accent); }
 .sync-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sync-box code { font-size: 11px; background: var(--hover); padding: 0 4px; border-radius: 4px; }
+.sync-pending { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+.sync-pending-actions { display: flex; gap: 6px; }
 
 /* Drop feedback */
 .drop-into { background: var(--accent-soft) !important; border-color: var(--accent) !important; }

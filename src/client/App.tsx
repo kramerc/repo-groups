@@ -8,7 +8,7 @@ import { MainView } from './MainView';
 import { buildModel } from './model';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
-import { isTyping, plural } from './util';
+import { isTyping, plural, siteTitle } from './util';
 import { publicStatuses } from '../shared/visibility';
 
 function parseHash(): Route {
@@ -31,7 +31,13 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(parseHash);
   const [selection, setSelection] = useState<Set<string>>(new Set());
-  const [options, setOptionsState] = useState<ListOptions>({ filter: '', sort: 'updated', includeSubgroups: false, hideArchived: false });
+  const [options, setOptionsState] = useState<ListOptions>({
+    filter: '',
+    owner: '',
+    sort: 'updated',
+    includeSubgroups: false,
+    hideArchived: false,
+  });
   const [palette, setPalette] = useState<PaletteMode | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [dragging, setDragging] = useState<DragPayload | null>(null);
@@ -100,8 +106,7 @@ export function App() {
   // Page title, e.g. "Infra · kramerc’s repos" or "Admin · kramerc’s repos".
   useEffect(() => {
     if (!state) return;
-    const owner = state.owners[0];
-    const site = owner ? `${owner}’s repos` : 'Repos';
+    const site = siteTitle(state.user);
     const page = group?.name ?? (route.kind === 'ungrouped' ? (readOnly ? 'Other' : 'Ungrouped') : null);
     document.title = [page, readOnly ? null : 'Admin', site].filter(Boolean).join(' · ');
   }, [state, group, route, readOnly]);
@@ -201,6 +206,17 @@ export function App() {
         setSyncing(false);
       }
     },
+    setAccount: async (login, status) => {
+      try {
+        await api.setAccount(login, status);
+      } catch (e) {
+        showToast({ text: (e as Error).message, error: true });
+        return;
+      }
+      // Sync right away either way: to fetch an included account's repos, or to
+      // hide an ignored one's.
+      await actions.sync();
+    },
   };
 
   // ------------------------------------------------------------ visible repos
@@ -216,6 +232,7 @@ export function App() {
             ? model.state.repos
             : [];
     if (options.hideArchived) list = list.filter((r) => !r.archived);
+    if (options.owner) list = list.filter((r) => r.owner === options.owner);
     const words = options.filter.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length) {
       list = list.filter((r) => {
@@ -438,7 +455,7 @@ export function App() {
               <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
             </svg>
           </button>
-          <span class="topbar-title">{model.state.owners[0] ? `${model.state.owners[0]}’s repos` : 'Repos'}</span>
+          <span class="topbar-title">{siteTitle(model.state.user)}</span>
         </header>
         <Sidebar onClose={() => setNavOpen(false)} />
         <div class="nav-backdrop" aria-hidden="true" onClick={() => setNavOpen(false)} />

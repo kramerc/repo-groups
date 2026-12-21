@@ -2,13 +2,12 @@ import { useState } from 'preact/hooks';
 import type { Group } from '../shared/types';
 import { dropKey, useApp } from './ctx';
 import { NewGroupInput } from './InlineEdit';
-import { plural, timeAgo } from './util';
+import { plural, siteTitle, timeAgo } from './util';
 
 export function Sidebar({ onClose }: { onClose: () => void }) {
   const { model, route, dropProps, dropHint, dragging, actions, readOnly } = useApp();
   const [adding, setAdding] = useState(false);
   const top = model.children(null);
-  const owner = model.state.owners[0];
 
   return (
     <nav
@@ -25,7 +24,7 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
           <path fill="currentColor" d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.6l1.5 1.5h5.9A1.5 1.5 0 0 1 15 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12.5z" />
         </svg>
-        <span class="brand-name">{owner ? `${owner}’s repos` : 'Repos'}</span>
+        <span class="brand-name">{siteTitle(model.state.user)}</span>
         {!readOnly && (
           <a class="brand-link" href="/" target="_blank" rel="noopener" title="Open the public page in a new tab">
             Public page ↗
@@ -163,6 +162,24 @@ function SyncStatusBox() {
           {last.ok ? `${plural(last.repoCount, 'repo')} from ${last.accounts.join(', ')}` : `Problem: ${last.error}`}
         </span>
       )}
+      {model.state.accounts
+        .filter((a) => a.status === 'pending')
+        .map((a) => (
+          <div key={a.login} class="sync-pending" role="group" aria-label={`Installed on ${a.login}`}>
+            <span>
+              Installed on <strong>{a.login}</strong>
+              {a.type === 'Organization' ? ' (org)' : ''}. Include its repos?
+            </span>
+            <span class="sync-pending-actions">
+              <button class="btn small" disabled={syncing} onClick={() => void actions.setAccount(a.login, 'included')}>
+                Include
+              </button>
+              <button class="btn small ghost" disabled={syncing} onClick={() => void actions.setAccount(a.login, 'ignored')}>
+                Ignore
+              </button>
+            </span>
+          </div>
+        ))}
     </div>
   );
 }
