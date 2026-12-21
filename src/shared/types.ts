@@ -51,10 +51,23 @@ export interface SyncStatus {
   } | null;
 }
 
+/** An account, other than the app's owner, that the GitHub App is installed on. */
+export interface Account {
+  login: string;
+  type: 'User' | 'Organization' | null;
+  /** Only 'included' accounts are synced. */
+  status: 'pending' | 'included' | 'ignored';
+}
+
 export interface State {
   /** 'public': read-only view of public repos. 'admin': everything, editable. */
   mode: 'public' | 'admin';
-  /** GitHub accounts the repos come from, for the public page's profile link. */
+  /**
+   * The personal account the site is named after ("kramerc’s repos"): the user
+   * the GitHub App is installed on, or before a sync, the owner of the most repos.
+   */
+  user: string | null;
+  /** GitHub accounts the repos come from (your user, then orgs), for the profile links. */
   owners: string[];
   sync: SyncStatus;
   repos: Repo[];
@@ -62,6 +75,8 @@ export interface State {
   memberships: Membership[];
   /** The change that "Undo" would reverse, if any. */
   undoable: ChangeSummary | null;
+  /** Installations waiting for a decision, and past decisions. Admin only; empty on the public page. */
+  accounts: Account[];
 }
 
 export type RepoAction =

@@ -19,6 +19,8 @@ export interface Model {
   /** True if `id` is `ancestorId` or somewhere inside it. */
   isWithin(id: number, ancestorId: number): boolean;
   ungrouped: Repo[];
+  /** Accounts that own at least one repo here, in the order of state.owners. */
+  repoOwners: string[];
 }
 
 export function buildModel(state: State): Model {
@@ -60,6 +62,9 @@ export function buildModel(state: State): Model {
     return out;
   };
 
+  const withRepos = new Set(state.repos.map((r) => r.owner));
+  const repoOwners = [...state.owners.filter((o) => withRepos.has(o)), ...[...withRepos].filter((o) => !state.owners.includes(o))];
+
   return {
     state,
     repoById,
@@ -83,5 +88,6 @@ export function buildModel(state: State): Model {
     },
     isWithin: (id, ancestorId) => chain(id).some((g) => g.id === ancestorId),
     ungrouped: state.repos.filter((r) => !repoGroups.has(r.id)),
+    repoOwners,
   };
 }

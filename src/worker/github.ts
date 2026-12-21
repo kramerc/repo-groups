@@ -1,7 +1,10 @@
 // Reads repos from GitHub as a GitHub App and stores them in the repos table.
 //
 // The app needs only the default "Metadata: read-only" permission. It sees every
-// repo in each account (your user, and any orgs) where it is installed.
+// repo in each account where it is installed: your user, and any orgs you
+// install it on. Since anyone can install an app that isn't limited to its own
+// account, only the app owner's account is synced right away; any other
+// account waits in the accounts table until you include it in admin.
 
 const API_VERSION = '2022-11-28';
 const USER_AGENT = 'repo-groups';
@@ -101,9 +104,13 @@ async function paged<T>(url: string, token: string, pick: (body: any) => T[]): P
 
 // ---------------------------------------------------------------- sync
 
+interface GhApp {
+  owner: { login: string } | null;
+}
+
 interface GhInstallation {
   id: number;
-  account: { login: string } | null;
+  account: { login: string; type?: string } | null;
   suspended_at: string | null;
 }
 
@@ -125,9 +132,19 @@ interface GhRepo {
 export interface SyncResult {
   ok: boolean;
   repoCount: number;
+  /** Logins synced, your personal account first. */
   accounts: string[];
+  /** The personal account (not an org) the app is installed on, if any. */
+  user: string | null;
+  /** Accounts the app is installed on that wait for you to include or ignore them. */
+  pending: string[];
   goneCount: number;
   error: string | null;
+}
+
+/** Puts the personal account first, so it titles the site. */
+function userFirst(accounts: string[], user: string | null): string[] {
+  return user && accounts.includes(user) ? [user, ...accounts.filter((a) => a !== user)] : accounts;
 }
 
 export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'manual' | 'cron' | 'webhook'): Promise<SyncResult> {
@@ -138,16 +155,35 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
     .first<{ id: number }>();
 
   const accounts: string[] = [];
+  let user: string | null = null;
+  const pending: string[] = [];
+  const seen: { login: string; type: string | null }[] = [];
   const failures: string[] = [];
   const repos = new Map<string, GhRepo>();
 
   try {
     const jwt = await appJwt(cfg);
+    const appOwner = ((await (await gh(`${cfg.apiBase}/app`, jwt)).json()) as GhApp).owner?.login ?? null;
+    const statuses = new Map(
+      (await db.prepare('SELECT login, status FROM accounts').all<{ login: string; status: string }>()).results.map((a) => [
+        a.login,
+        a.status,
+      ]),
+    );
     const installations = await paged<GhInstallation>(`${cfg.apiBase}/app/installations?per_page=100`, jwt, (b) => b);
     if (!installations.length) throw new Error('The GitHub App isn’t installed on any account yet.');
 
     for (const inst of installations) {
-      const login = inst.account?.login ?? `installation ${inst.id}`;
+      // Never sync an account you haven't included: anyone can install the app.
+      if (!inst.account) continue;
+      const login = inst.account.login;
+      if (login !== appOwner) {
+        seen.push({ login, type: inst.account.type ?? null });
+        const status = statuses.get(login) ?? 'pending';
+        if (status === 'pending') pending.push(login);
+        if (status !== 'included') continue;
+      }
+      if (inst.account.type === 'User' && !user) user = login;
       if (inst.suspended_at) {
         failures.push(`${login}: installation is suspended`);
         continue;
@@ -167,7 +203,9 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
     // repository access, not that every repo was deleted. Don't hide anything.
     if (!repos.size && !failures.length) {
       failures.push(
-        'GitHub returned no repos. Check the installation has “All repositories” access and the Metadata permission.',
+        !accounts.length && pending.length
+          ? 'No account is included yet. Include one below to sync its repos.'
+          : 'GitHub returned no repos. Check the installation has “All repositories” access and the Metadata permission.',
       );
     }
 
@@ -187,7 +225,17 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
       html_url: r.html_url,
     }));
 
-    const stmts: D1PreparedStatement[] = [];
+    const stmts: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `INSERT INTO accounts (login, type, seen_at)
+           SELECT value ->> '$.login', value ->> '$.type', ?1 FROM json_each(?2) WHERE true
+           ON CONFLICT (login) DO UPDATE SET type = excluded.type, seen_at = excluded.seen_at`,
+        )
+        .bind(now, JSON.stringify(seen)),
+      // An account that uninstalled the app before you decided no longer asks.
+      db.prepare(`DELETE FROM accounts WHERE status = 'pending' AND seen_at < ?`).bind(now),
+    ];
     for (let i = 0; i < rows.length; i += CHUNK) {
       stmts.push(
         db
@@ -217,25 +265,33 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
           .bind(now),
       );
     }
-    if (stmts.length) {
-      const results = await db.batch(stmts);
-      // D1 always reports changes, but a runtime that left it out would otherwise
-      // fail the whole sync when its result is saved.
-      /* v8 ignore next -- @preserve */
-      if (!failures.length) goneCount = results[results.length - 1].meta.changes ?? 0;
-    }
+    const results = await db.batch(stmts);
+    // D1 always reports changes, but a runtime that left it out would otherwise
+    // fail the whole sync when its result is saved.
+    /* v8 ignore next -- @preserve */
+    if (!failures.length) goneCount = results[results.length - 1].meta.changes ?? 0;
 
     const result: SyncResult = {
       ok: !failures.length,
       repoCount: repos.size,
-      accounts,
+      accounts: userFirst(accounts, user),
+      user,
+      pending,
       goneCount,
       error: failures.length ? failures.join('; ') : null,
     };
     await finishRun(db, run!.id, result);
     return result;
   } catch (e) {
-    const result: SyncResult = { ok: false, repoCount: repos.size, accounts, goneCount: 0, error: (e as Error).message };
+    const result: SyncResult = {
+      ok: false,
+      repoCount: repos.size,
+      accounts: userFirst(accounts, user),
+      user,
+      pending,
+      goneCount: 0,
+      error: (e as Error).message,
+    };
     await finishRun(db, run!.id, result);
     return result;
   }
@@ -243,7 +299,7 @@ export async function syncRepos(db: D1Database, cfg: GitHubConfig, trigger: 'man
 
 async function finishRun(db: D1Database, id: number, r: SyncResult) {
   await db
-    .prepare('UPDATE sync_runs SET finished_at = ?, ok = ?, repo_count = ?, accounts = ?, gone_count = ?, error = ? WHERE id = ?')
-    .bind(new Date().toISOString(), r.ok ? 1 : 0, r.repoCount, JSON.stringify(r.accounts), r.goneCount, r.error, id)
+    .prepare('UPDATE sync_runs SET finished_at = ?, ok = ?, repo_count = ?, accounts = ?, user = ?, gone_count = ?, error = ? WHERE id = ?')
+    .bind(new Date().toISOString(), r.ok ? 1 : 0, r.repoCount, JSON.stringify(r.accounts), r.user, r.goneCount, r.error, id)
     .run();
 }

@@ -39,6 +39,8 @@ export function ghRepo(id: string, owner = 'me', extra: Partial<FakeRepo> = {}):
 export interface FakeInstallation {
   id: number;
   login: string | null;
+  /** GitHub's account type; left out, as in old payloads, when not given. */
+  type?: 'User' | 'Organization';
   suspended?: boolean;
   repos: FakeRepo[];
   /** Makes the access-token request fail with this status. */
@@ -46,10 +48,10 @@ export interface FakeInstallation {
 }
 
 /**
- * Serves /app/installations, /app/installations/:id/access_tokens and
+ * Serves /app (owned by `owner`), /app/installations, /app/installations/:id/access_tokens and
  * /installation/repositories, paging every list `pageSize` items at a time.
  */
-export function fakeGitHub(installations: FakeInstallation[], { pageSize = 100, installationsStatus = 200 } = {}) {
+export function fakeGitHub(installations: FakeInstallation[], { pageSize = 100, installationsStatus = 200, owner = 'me' as string | null } = {}) {
   const requests: { method: string; path: string; auth: string | null }[] = [];
 
   const page = (url: URL, items: unknown[], wrap: (items: unknown[]) => unknown) => {
@@ -70,11 +72,12 @@ export function fakeGitHub(installations: FakeInstallation[], { pageSize = 100, 
     const auth = new Headers(init?.headers).get('authorization');
     requests.push({ method, path: url.pathname, auth });
 
+    if (url.pathname === '/app') return Response.json({ id: 1, slug: 'repo-groups', owner: owner === null ? null : { login: owner } });
     if (url.pathname === '/app/installations') {
       if (installationsStatus !== 200) return Response.json({ message: 'Bad credentials' }, { status: installationsStatus });
       return page(url, installations.map((i) => ({
         id: i.id,
-        account: i.login === null ? null : { login: i.login },
+        account: i.login === null ? null : { login: i.login, type: i.type },
         suspended_at: i.suspended ? '2026-01-01T00:00:00Z' : null,
       })), (x) => x);
     }

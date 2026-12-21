@@ -18,7 +18,7 @@ describe('admin page', () => {
     expect(repoList().getAllByRole('listitem')).toHaveLength(32);
     expect(sidebar().getByText('Homelab')).toBeTruthy();
     expect(sidebar().getByText('GitHub not connected')).toBeTruthy();
-    await waitFor(() => expect(document.title).toBe('Admin · acme-corp’s repos'));
+    await waitFor(() => expect(document.title).toBe('Admin · demo-user’s repos'));
   });
 
   it('opens a group with its breadcrumbs, subgroups and public status', async () => {
@@ -63,6 +63,35 @@ describe('admin page', () => {
     expect(repoList().getAllByRole('listitem')).toHaveLength(30);
     fireEvent.input(filter, { target: { value: 'zzz' } });
     expect(screen.getByText('Nothing matches.')).toBeTruthy();
+  });
+
+  it('filters by owner, listing your own account first', async () => {
+    await renderApp();
+    const owner = screen.getByRole('combobox', { name: 'Owner' });
+    expect(within(owner).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'All owners',
+      'demo-user',
+      'acme-corp',
+      'globex',
+      'oss-collective',
+      'work-org',
+    ]);
+    expect(repoList().getAllByText('acme-corp/')).toHaveLength(5);
+    fireEvent.change(owner, { target: { value: 'globex' } });
+    expect(repoList().getAllByRole('listitem').map((li) => li.querySelector('a')!.textContent)).toEqual([
+      expect.stringMatching(/^globex\//),
+      expect.stringMatching(/^globex\//),
+    ]);
+    fireEvent.change(owner, { target: { value: '' } });
+    expect(repoList().getAllByRole('listitem')).toHaveLength(32);
+  });
+
+  it('leaves out the owner filter and prefix when every repo has one owner', async () => {
+    const db = createDb({ seed: true });
+    db.exec(`DELETE FROM repos WHERE owner <> 'demo-user'`);
+    await renderApp({ db });
+    expect(screen.queryByRole('combobox', { name: 'Owner' })).toBeNull();
+    expect(repoList().queryByText('demo-user/')).toBeNull();
   });
 
   it('includes repos from subgroups when asked', async () => {
@@ -452,6 +481,38 @@ describe('sync', () => {
     );
     fireEvent.click(sidebar().getByRole('button', { name: 'Sync now' }));
     expect((await toast()).textContent).toContain('Synced 30 repos from demo-user, org, 2 repos no longer on GitHub');
+  });
+
+  it('asks about accounts the app was installed on, and syncs after the answer', async () => {
+    const db = createDb({ seed: true });
+    db.exec(`INSERT INTO accounts (login, type, status, seen_at) VALUES
+               ('acme-corp', 'Organization', 'pending', '2026-12-01'),
+               ('stranger', 'User', 'pending', '2026-12-01'),
+               ('globex', 'Organization', 'included', '2026-12-01')`);
+    await renderApp({ db, vars: { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: 'not a key' } });
+    const acme = within(sidebar().getByRole('group', { name: 'Installed on acme-corp' }));
+    expect(acme.getByText(/\(org\)\. Include its repos\?/)).toBeTruthy();
+    expect(sidebar().queryByRole('group', { name: 'Installed on globex' })).toBeNull();
+
+    fireEvent.click(acme.getByRole('button', { name: 'Include' }));
+    // The sync that follows fails here, on the fake key, but it ran.
+    expect((await toast()).textContent).toMatch(/Sync had problems/);
+    expect(db.query('SELECT status FROM accounts WHERE login = ?', 'acme-corp')).toEqual([{ status: 'included' }]);
+    expect(sidebar().queryByRole('group', { name: 'Installed on acme-corp' })).toBeNull();
+
+    fireEvent.click(within(sidebar().getByRole('group', { name: 'Installed on stranger' })).getByRole('button', { name: 'Ignore' }));
+    await waitFor(() => expect(sidebar().queryByRole('group', { name: 'Installed on stranger' })).toBeNull());
+    expect(db.query('SELECT status FROM accounts WHERE login = ?', 'stranger')).toEqual([{ status: 'ignored' }]);
+  });
+
+  it('reports a failed answer about an account', async () => {
+    const db = createDb({ seed: true });
+    db.exec(`INSERT INTO accounts (login, status, seen_at) VALUES ('acme-corp', 'pending', '2026-12-01')`);
+    const { fetchMock } = await renderApp({ db, vars: { GITHUB_APP_ID: '1', GITHUB_APP_PRIVATE_KEY: 'k' } });
+    fetchMock.mockImplementationOnce(async () => Response.json({ error: 'No such account.' }, { status: 404 }));
+    fireEvent.click(sidebar().getByRole('button', { name: 'Include' }));
+    expect((await toast()).textContent).toContain('No such account.');
+    expect(db.query('SELECT count(*) AS n FROM sync_runs')).toEqual([{ n: 0 }]);
   });
 
   it('reports a sync request that fails outright', async () => {

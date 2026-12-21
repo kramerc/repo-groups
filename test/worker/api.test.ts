@@ -80,6 +80,47 @@ describe('GET /api/admin/state', () => {
     });
     expect(s.owners).toEqual(['demo-user']);
   });
+
+  it('names the site after the synced personal account and lists it first', async () => {
+    db.exec(`INSERT INTO sync_runs (started_at, finished_at, trigger, ok, accounts, user)
+             VALUES ('2026-12-01', '2026-12-01T00:01', 'cron', 1, '["acme-corp","work-org","oss-collective"]', 'oss-collective')`);
+    const s = await state();
+    expect(s.user).toBe('oss-collective');
+    expect(s.owners).toEqual(['oss-collective', 'acme-corp', 'work-org']);
+  });
+
+  it('before a sync, names the site after the owner of the most repos', async () => {
+    const s = await state();
+    expect(s.user).toBe('demo-user');
+    expect(s.owners[0]).toBe('demo-user');
+    db.exec('DELETE FROM repos');
+    expect((await state()).user).toBeNull();
+  });
+});
+
+describe('PUT /api/admin/accounts/:login', () => {
+  const put = (login: string, body: unknown) => w.request('PUT', `/api/admin/accounts/${login}`, body);
+
+  it('includes or ignores an account the app is installed on', async () => {
+    db.exec(`INSERT INTO accounts (login, type, seen_at) VALUES ('acme-corp', 'Organization', '2026-12-01')`);
+    expect((await state()).accounts).toEqual([{ login: 'acme-corp', type: 'Organization', status: 'pending' }]);
+    expect(await put('acme-corp', { status: 'included' })).toMatchObject({ status: 200, data: { ok: true } });
+    expect((await state()).accounts[0].status).toBe('included');
+    await put('acme-corp', { status: 'ignored' });
+    expect((await state()).accounts[0].status).toBe('ignored');
+  });
+
+  it('refuses other statuses and unknown accounts', async () => {
+    db.exec(`INSERT INTO accounts (login, seen_at) VALUES ('acme-corp', '2026-12-01')`);
+    expect(await put('acme-corp', { status: 'pending' })).toMatchObject({ status: 400 });
+    expect(await put('nobody', { status: 'included' })).toMatchObject({ status: 404, data: { error: 'No such account.' } });
+  });
+
+  it('is not on the public API, and the public state never lists accounts', async () => {
+    db.exec(`INSERT INTO accounts (login, seen_at) VALUES ('acme-corp', '2026-12-01')`);
+    expect((await w.request('PUT', '/api/public/accounts/acme-corp', { status: 'included' })).status).toBe(404);
+    expect(((await w.request('GET', '/api/public/state')).data as State).accounts).toEqual([]);
+  });
 });
 
 describe('GET /api/public/state', () => {
@@ -96,6 +137,15 @@ describe('GET /api/public/state', () => {
     expect(s.memberships.every((m) => s.repos.some((r) => r.id === m.repoId))).toBe(true);
     expect(s.undoable).toBeNull();
     expect(s.sync).toEqual({ configured: false, last: null });
+    // Only accounts with public repos, your own first.
+    expect(s.user).toBe('demo-user');
+    expect(s.owners).toEqual(['demo-user', 'oss-collective']);
+  });
+
+  it('always lists your own account, even with no public repos', async () => {
+    db.exec(`UPDATE repos SET private = 1 WHERE owner = 'demo-user'`);
+    const s = (await w.request('GET', '/api/public/state')).data as State;
+    expect(s.owners).toEqual(['demo-user', 'oss-collective']);
   });
 
   it('leaves out hidden groups and never reveals the hidden flag', async () => {

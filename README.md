@@ -75,13 +75,25 @@ anything else, and can't change anything.
    - *Permissions → Repository permissions → Metadata*: set to **Read-only**.
      Set it explicitly: with every permission at *No access* the app gets none.
      Leave everything else at *No access*.
-   - *Where can this GitHub App be installed?*: **Only on this account**
+   - *Where can this GitHub App be installed?*: **Any account**, so you can
+     also install it on organizations. (Only on this account works too, if
+     you never want org repos. To change an existing app, use *Make public*
+     under its *Advanced* settings.) Anyone with the app's link could then
+     install it, so the app only syncs repos from the account that owns it
+     on its own. Any other account appears in the admin sidebar until you
+     **Include** or **Ignore** it.
 2. On the app's page, note the **App ID**, then **Generate a private key**. A
    `.pem` file downloads.
 3. **Install App** (left sidebar) on your account, choosing **All repositories**.
    If a sync finds 0 repos, check the installation at
    <https://github.com/settings/installations>: repository access should be
    *All repositories*, and any "new permissions" request must be accepted.
+
+   To include an organization's repos, install the app on the org too: from
+   the app's page choose **Install App** and pick the org. If you aren't an
+   owner of the org, GitHub sends its owners a request to approve. After
+   the next sync, press **Include** next to the org in the admin sidebar.
+   The site stays named after your personal account.
 4. Store the ID and key for local development (the key is converted to the
    format Workers need and saved to `.dev.vars`, which git ignores):
 
