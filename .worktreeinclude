@@ -1,0 +1,11 @@
+# Gitignored local files that a new worktree copies from the main checkout,
+# in .gitignore syntax. Claude Code reads this file when it creates a
+# worktree; `npm run worktree:setup` (scripts/worktree-setup.mjs) copies the
+# same files for every other agent. Only files git ignores are copied.
+# Anchor each pattern with a leading / so it can't match files inside
+# node_modules or other ignored folders.
+
+# GitHub App credentials for local development, from `npm run setup:github`.
+/.dev.vars
+# Deployment settings (see .env.example).
+/.env

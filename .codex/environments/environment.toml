@@ -1,0 +1,6 @@
+# Codex app local environment: runs when Codex creates a worktree.
+version = 1
+name = "repo-groups"
+
+[setup]
+script = "npm run worktree:setup"

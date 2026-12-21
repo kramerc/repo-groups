@@ -1,0 +1,3 @@
+{
+  "setup-worktree": ["npm run worktree:setup"]
+}

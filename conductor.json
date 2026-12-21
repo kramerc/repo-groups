@@ -1,0 +1,6 @@
+{
+  "scripts": {
+    "setup": "npm run worktree:setup",
+    "run": "npm run dev -- --port $CONDUCTOR_PORT --strictPort"
+  }
+}
