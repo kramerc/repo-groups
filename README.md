@@ -27,6 +27,19 @@ npm run dev        # http://localhost:5173
 Everything runs on your machine: the Worker runs in workerd through the
 Cloudflare Vite plugin, with a local D1 database in `.cloudflare/state`.
 
+### Worktrees
+
+To work in several git worktrees at once (by hand, or with an agent like
+Claude Code, Codex, Cursor, Conductor or T3 Code), run
+`npm run worktree:setup` in each new worktree. It copies `.dev.vars` and
+`.env` from the main checkout (the list is in `.worktreeinclude`), installs
+dependencies and gives the worktree its own local database with the sample
+data. Most agents run it for you: Claude Code through the `SessionStart` hook
+in `.claude/settings.json`, and Codex, Cursor and Conductor through
+`.codex/environments/environment.toml`, `.cursor/worktrees.json` and
+`conductor.json`. In T3 Code, add a project script that runs it on worktree
+creation. See [AGENTS.md](AGENTS.md#worktrees) for the details.
+
 ## Tests
 
 ```powershell
@@ -244,6 +257,7 @@ across reloads and covers deleting a whole group tree.
 | `src/worker/github.ts` | GitHub App auth and repo sync |
 | `scripts/setup-github.mjs` | Saves the App ID and key to `.dev.vars` |
 | `scripts/review-app.mjs` | Creates and deletes pull request review apps |
+| `scripts/worktree-setup.mjs` | `worktree:setup`: readies a new git worktree |
 | `.github/workflows/preview.yml` | Runs it for each pull request |
 | `.github/workflows/ci.yml` | Type-checks, tests and builds every pull request |
 | `.github/workflows/deploy.yml` | Deploys production on each push to main |

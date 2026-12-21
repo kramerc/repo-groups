@@ -8,3 +8,5 @@ dist/
 *.log
 .cloudflare/
 coverage/
+.claude/worktrees/
+.worktrees/

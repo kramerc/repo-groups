@@ -21,7 +21,8 @@
     "db:reset": "node scripts/db.mjs reset",
     "db:empty": "node scripts/db.mjs empty",
     "setup:github": "node scripts/setup-github.mjs",
-    "review-app": "node scripts/review-app.mjs"
+    "review-app": "node scripts/review-app.mjs",
+    "worktree:setup": "node scripts/worktree-setup.mjs"
   },
   "dependencies": {
     "hono": "^5.0.2",
