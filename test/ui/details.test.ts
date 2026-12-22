@@ -19,6 +19,17 @@ describe('starting up', () => {
     expect(sidebar().getByText('Homelab')).toBeTruthy();
   });
 
+  it.each(['{not json', 'null', '{"sort":"size","includeSubgroups":"yes","hideArchived":1}'])(
+    'uses the default list options when the saved ones are %s',
+    async (saved) => {
+      localStorage.setItem('repo-groups:list-options', saved);
+      await renderApp({ hash: '#/g/work' });
+      expect((screen.getByRole('combobox', { name: 'Sort' }) as HTMLElement & { value: string }).value).toBe('updated');
+      expect(screen.getByLabelText<HTMLInputElement>('Include subgroups').checked).toBe(false);
+      expect(screen.getByLabelText<HTMLInputElement>('Hide archived').checked).toBe(false);
+    },
+  );
+
   it('suggests making a group when there are none', async () => {
     await renderApp({ db: createDb() });
     expect(screen.getByText('No groups yet. Press + to make one.')).toBeTruthy();
