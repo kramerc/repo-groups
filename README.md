@@ -195,6 +195,11 @@ must also work with the code that's still deployed (add columns and tables;
 drop them in a later change). You can also run it from the Actions tab
 (*Deploy → Run workflow*).
 
+The bottom of the sidebar shows the commit the page was built from, on the
+public page and in admin. After a deploy, reload and compare it with the latest
+commit on `main` to see whether the new version is live. A build with
+uncommitted changes adds `-dirty`; the dev server shows no version.
+
 To deploy by hand instead, signed in with `npx cf auth login` and with your
 settings in `.env`:
 
