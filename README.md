@@ -106,7 +106,8 @@ anything else, and can't change anything.
    sync, but the sample groups stay until you delete them.)
 6. Restart `npm run dev` and press **Sync now** at the bottom of the sidebar.
 
-The Worker also re-syncs every 6 hours. A repo that disappears from GitHub is
+The Worker also re-syncs every 15 minutes, which is how new pushes (the
+"Updated" times) show up. A repo that disappears from GitHub is
 hidden, not deleted, and keeps its groups if it comes back. If any account
 fails to sync, nothing is hidden on that run.
 
@@ -163,7 +164,9 @@ only guard `/admin` (and not the public page) on your own domain.
 7. **Optional, for instant updates:** in the GitHub App's settings, turn on the
    webhook with the URL `https://<APP_HOSTNAME>/webhook` and the
    `GITHUB_WEBHOOK_SECRET` from your secrets file, and subscribe to the
-   *Repository* event. Without it, the 6-hourly sync picks up changes.
+   *Repository* event. Without it, the 15-minute sync picks up changes. Pushes
+   always wait for that sync: GitHub only sends push events to apps that can
+   read code.
 
 If the Access secrets are ever empty, the deployed admin API refuses every
 request.

@@ -1,5 +1,5 @@
 // Receives GitHub App webhooks so new, renamed, deleted or re-scoped repos show
-// up right away instead of at the next 6-hourly sync.
+// up right away instead of at the next scheduled sync.
 //
 // Every delivery is checked against GITHUB_WEBHOOK_SECRET (the X-Hub-Signature-256
 // header). This route is outside Cloudflare Access on purpose: GitHub can't sign in.
