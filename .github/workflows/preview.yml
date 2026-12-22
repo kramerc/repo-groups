@@ -67,6 +67,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The version the app shows: the pushed commit, not the checked-out merge.
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/review-app.mjs up "$PREVIEW_NAME"
       - name: Comment the link
         if: steps.settings.outputs.enabled == 'true'

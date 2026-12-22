@@ -8,6 +8,8 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
   const { model, route, dropProps, dropHint, dragging, actions, readOnly } = useApp();
   const [adding, setAdding] = useState(false);
   const top = model.children(null);
+  // Set by vite.config.ts when building; empty in development.
+  const version: string | undefined = import.meta.env.VITE_COMMIT;
 
   return (
     <nav
@@ -101,6 +103,11 @@ export function Sidebar({ onClose }: { onClose: () => void }) {
         <div>
           <kbd>Ctrl</kbd> <kbd>K</kbd> jump to a group
         </div>
+        {version && (
+          <div>
+            Version <code>{version}</code>
+          </div>
+        )}
       </div>
     </nav>
   );

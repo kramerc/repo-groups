@@ -1,12 +1,27 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor, within } from '@testing-library/preact';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDb } from '../helpers/d1';
 import { flush, mutations, renderApp } from './setup';
 
 const sidebar = () => within(screen.getByRole('navigation', { name: 'Groups' }));
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe('public page', () => {
+  it.each(['/', '/admin'])('shows the deployed commit on %s', async (path) => {
+    vi.stubEnv('VITE_COMMIT', 'abc1234');
+    await renderApp({ path });
+    expect(sidebar().getByText('abc1234')).toBeTruthy();
+  });
+
+  it('shows no version when there is none, as in development', async () => {
+    await renderApp({ path: '/' });
+    expect(sidebar().queryByText(/^Version/)).toBeNull();
+  });
+
   it('shows public repos and groups, read-only', async () => {
     const db = createDb({ seed: true });
     db.exec(`INSERT INTO sync_runs (started_at, finished_at, trigger, ok, repo_count, accounts, gone_count)
