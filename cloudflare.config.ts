@@ -84,9 +84,10 @@ export default defineConfig(({ isPreview, mode }) => {
       // every request, so it can add a noindex header to the pages too; production
       // serves assets directly.
       assets: { notFoundHandling: 'single-page-application', runWorkerFirst: isPreview ? true : undefined },
-      // Re-sync every 6 hours; GitHub webhooks to /webhook cover changes in between.
+      // Re-sync every 15 minutes. Webhooks to /webhook cover repo changes in between,
+      // but not pushes: GitHub only sends those to apps that can read code.
       // Cron triggers only ever run production, and Preview uploads refuse them.
-      triggers: isPreview ? undefined : [triggers.scheduled({ schedule: '0 */6 * * *' })],
+      triggers: isPreview ? undefined : [triggers.scheduled({ schedule: '*/15 * * * *' })],
       // previews: true also serves pr-<number>.<APP_HOSTNAME>.
       domains: hostname ? [{ hostname, production: true, previews: true }] : undefined,
     },
