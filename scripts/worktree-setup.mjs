@@ -14,11 +14,16 @@
 //    experiments in one worktree never touch another's data or the main
 //    checkout's. An existing database only gets any new migrations.
 //
+// Only one run works on a worktree at a time; others wait for it. T3 Code's
+// project script and Claude Code's SessionStart hook start together in a new
+// worktree, and two `npm ci` runs in one folder delete each other's files.
+//
 // --if-worktree does nothing in the main checkout. Claude Code's SessionStart
 // hook passes it, so sessions there never install or create anything unasked.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,6 +45,9 @@ const isMain = mainRoot !== null && mainRoot.toLowerCase() === resolve(root).toL
 
 if (isMain && process.argv.includes('--if-worktree')) process.exit(0);
 
+// Held until this process exits, however it exits.
+const lock = takeLock();
+
 // 1. Local files.
 const includeFile = join(root, '.worktreeinclude');
 if (isMain) {
@@ -48,6 +56,30 @@ if (isMain) {
   console.warn('Could not find the main checkout: copy .dev.vars and .env yourself if you need them.');
 } else if (existsSync(includeFile)) {
   copyLocalFiles();
+}
+
+// An exclusive SQLite transaction serves as the lock: the system releases it
+// even when a run is killed, so a stale one can't block later runs.
+function takeLock() {
+  const dir = join(root, '.cloudflare');
+  mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, 'worktree-setup.lock'));
+  const tryLock = (waitMs) => {
+    db.exec(`PRAGMA busy_timeout = ${waitMs}`);
+    try {
+      db.exec('BEGIN EXCLUSIVE');
+      return true;
+    } catch (e) {
+      if (e.errcode !== 5) throw e; // 5 is SQLITE_BUSY: another run has it.
+      return false;
+    }
+  };
+  if (tryLock(0)) return db;
+  console.log('Another setup is running in this worktree: waiting for it to finish...');
+  // Shorter than the hook's 10-minute timeout, so the message below is seen.
+  if (tryLock(9 * 60_000)) return db;
+  console.error('Gave up waiting for the other setup. Run npm run worktree:setup again once it is done.');
+  process.exit(1);
 }
 
 function copyLocalFiles() {
@@ -106,6 +138,7 @@ if (!existsSync(join(root, '.cloudflare', 'state'))) {
   }
 }
 
+lock.close();
 console.log('Worktree ready: npm run dev');
 
 function spawnOrExit(cmd, args, opts = {}) {
