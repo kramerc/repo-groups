@@ -26,6 +26,9 @@ const repoRows = () =>
     'SELECT node_id, owner, name, private, topics, gone_at FROM repos ORDER BY node_id',
   );
 const runs = () => db.query<Record<string, unknown>>('SELECT * FROM sync_runs ORDER BY id');
+const accountRows = () => db.query<Record<string, unknown>>('SELECT login, type, status FROM accounts ORDER BY login');
+const include = (login: string) =>
+  db.exec(`INSERT INTO accounts (login, status, seen_at) VALUES ('${login}', 'included', '2026-01-01')`);
 
 describe('githubConfig', () => {
   const env = (vars: Record<string, string>) => vars as unknown as Env;
@@ -49,24 +52,26 @@ describe('githubConfig', () => {
 
 describe('syncRepos', () => {
   it('stores every repo from every installation, following pages', async () => {
+    include('org');
     const gh = fakeGitHub(
       [
-        { id: 1, login: 'me', repos: [ghRepo('A'), ghRepo('B', 'me', { private: true, topics: undefined }), ghRepo('C')] },
-        { id: 2, login: 'org', repos: [ghRepo('D', 'org')] },
+        { id: 2, login: 'org', type: 'Organization', repos: [ghRepo('D', 'org')] },
+        { id: 1, login: 'me', type: 'User', repos: [ghRepo('A'), ghRepo('B', 'me', { private: true, topics: undefined }), ghRepo('C')] },
       ],
       { pageSize: 2 },
     );
 
     const result = await syncRepos(asD1(db), cfg, 'manual');
 
-    expect(result).toEqual({ ok: true, repoCount: 4, accounts: ['me', 'org'], goneCount: 0, error: null });
+    // The personal account comes first, whatever order GitHub lists installations in.
+    expect(result).toEqual({ ok: true, repoCount: 4, accounts: ['me', 'org'], user: 'me', pending: [], goneCount: 0, error: null });
     expect(repoRows()).toEqual([
       { node_id: 'A', owner: 'me', name: 'a', private: 0, topics: '["t"]', gone_at: null },
       { node_id: 'B', owner: 'me', name: 'b', private: 1, topics: '[]', gone_at: null },
       { node_id: 'C', owner: 'me', name: 'c', private: 0, topics: '["t"]', gone_at: null },
       { node_id: 'D', owner: 'org', name: 'd', private: 0, topics: '["t"]', gone_at: null },
     ]);
-    expect(runs()).toMatchObject([{ trigger: 'manual', ok: 1, repo_count: 4, accounts: '["me","org"]', error: null }]);
+    expect(runs()).toMatchObject([{ trigger: 'manual', ok: 1, repo_count: 4, accounts: '["me","org"]', user: 'me', error: null }]);
     expect(runs()[0].finished_at).toEqual(expect.any(String));
     // Two pages of repos for installation 1.
     expect(gh.requests.filter((r) => r.path === '/installation/repositories')).toHaveLength(3);
@@ -127,10 +132,12 @@ describe('syncRepos', () => {
     await syncRepos(asD1(db), cfg, 'manual');
     vi.setSystemTime(Date.now() + 60_000);
 
+    include('org');
+    include('other-org');
     fakeGitHub([
       { id: 1, login: 'me', repos: [ghRepo('A')] },
       { id: 2, login: 'org', repos: [], tokenStatus: 500 },
-      { id: 3, login: null, repos: [], suspended: true },
+      { id: 3, login: 'other-org', repos: [], suspended: true },
     ]);
     const result = await syncRepos(asD1(db), cfg, 'webhook');
 
@@ -138,8 +145,10 @@ describe('syncRepos', () => {
       ok: false,
       repoCount: 1,
       accounts: ['me'],
+      user: null,
+      pending: [],
       goneCount: 0,
-      error: 'org: GitHub 500 for /app/installations/2/access_tokens; installation 3: installation is suspended',
+      error: 'org: GitHub 500 for /app/installations/2/access_tokens; other-org: installation is suspended',
     });
     expect(repoRows().every((r) => r.gone_at === null)).toBe(true);
   });
@@ -151,7 +160,70 @@ describe('syncRepos', () => {
 
   it('reports errors without a message, or that aren’t JSON', async () => {
     vi.stubGlobal('fetch', async () => Response.json({}, { status: 502 }));
-    expect((await syncRepos(asD1(db), cfg, 'manual')).error).toBe('GitHub 502 for /app/installations');
+    expect((await syncRepos(asD1(db), cfg, 'manual')).error).toBe('GitHub 502 for /app');
+  });
+
+  it('syncs only the app owner’s account until you include another', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T00:00:00Z') });
+    const installs = [
+      { id: 1, login: 'me', type: 'User' as const, repos: [ghRepo('A')] },
+      { id: 2, login: 'org', type: 'Organization' as const, repos: [ghRepo('D', 'org')] },
+      { id: 3, login: 'stranger', type: 'User' as const, repos: [ghRepo('S', 'stranger')] },
+      { id: 4, login: null, repos: [ghRepo('N', 'nobody')] },
+    ];
+    const gh = fakeGitHub(installs);
+
+    let result = await syncRepos(asD1(db), cfg, 'manual');
+    expect(result).toMatchObject({ ok: true, repoCount: 1, accounts: ['me'], user: 'me', pending: ['org', 'stranger'] });
+    expect(repoRows().map((r) => r.node_id)).toEqual(['A']);
+    expect(accountRows()).toEqual([
+      { login: 'org', type: 'Organization', status: 'pending' },
+      { login: 'stranger', type: 'User', status: 'pending' },
+    ]);
+    // No token is ever made for an account that isn't included.
+    expect(gh.requests.filter((r) => r.path.endsWith('/access_tokens')).map((r) => r.path)).toEqual([
+      '/app/installations/1/access_tokens',
+    ]);
+
+    db.exec(`UPDATE accounts SET status = 'included' WHERE login = 'org'`);
+    db.exec(`UPDATE accounts SET status = 'ignored' WHERE login = 'stranger'`);
+    vi.setSystemTime(Date.now() + 60_000);
+    result = await syncRepos(asD1(db), cfg, 'manual');
+    expect(result).toMatchObject({ ok: true, repoCount: 2, accounts: ['me', 'org'], pending: [] });
+    expect(repoRows().map((r) => r.node_id)).toEqual(['A', 'D']);
+
+    // Ignoring an account later hides its repos; a pending one that uninstalls is forgotten.
+    db.exec(`UPDATE accounts SET status = 'ignored' WHERE login = 'org'`);
+    db.exec(`INSERT INTO accounts (login, status, seen_at) VALUES ('gone', 'pending', '2026-01-01')`);
+    vi.setSystemTime(Date.now() + 60_000);
+    fakeGitHub(installs);
+    result = await syncRepos(asD1(db), cfg, 'manual');
+    expect(result).toMatchObject({ ok: true, repoCount: 1, goneCount: 1 });
+    expect(repoRows().find((r) => r.node_id === 'D')?.gone_at).not.toBeNull();
+    expect(accountRows().map((a) => a.login)).toEqual(['org', 'stranger']);
+  });
+
+  it('names the personal account when the app is owned by an org', async () => {
+    include('me');
+    fakeGitHub(
+      [
+        { id: 1, login: 'my-org', type: 'Organization', repos: [ghRepo('O', 'my-org')] },
+        { id: 2, login: 'me', type: 'User', repos: [ghRepo('A')] },
+      ],
+      { owner: 'my-org' },
+    );
+    expect(await syncRepos(asD1(db), cfg, 'cron')).toMatchObject({ accounts: ['me', 'my-org'], user: 'me' });
+    expect(runs()[0]).toMatchObject({ user: 'me', accounts: '["me","my-org"]' });
+  });
+
+  it('trusts no account when GitHub reports no app owner', async () => {
+    fakeGitHub([{ id: 1, login: 'me', repos: [ghRepo('A')] }], { owner: null });
+    expect(await syncRepos(asD1(db), cfg, 'manual')).toMatchObject({
+      ok: false,
+      repoCount: 0,
+      pending: ['me'],
+      error: 'No account is included yet. Include one below to sync its repos.',
+    });
   });
 
   it('stores archived repos, forks and missing star counts', async () => {

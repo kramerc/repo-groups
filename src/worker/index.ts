@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import type { ChangeSummary, Group, Membership, Repo, RepoAction, State, SyncStatus } from '../shared/types';
+import type { Account, ChangeSummary, Group, Membership, Repo, RepoAction, State, SyncStatus } from '../shared/types';
 import { publicStatuses } from '../shared/visibility';
 import { isAuthorizedAdmin } from './access';
 import { githubConfig, syncRepos } from './github';
@@ -173,21 +173,25 @@ app.get('/state', async (c) => c.json(await loadState(c.env)));
 /** Everything, including private repos. Only ever sent to the admin view. */
 async function loadState(env: Env): Promise<State> {
   const db = env.DB;
-  const [repos, groups, memberships, undoable, lastRun] = await db.batch([
+  const [repos, groups, memberships, undoable, lastRun, accounts] = await db.batch([
     db.prepare('SELECT * FROM repos WHERE gone_at IS NULL ORDER BY lower(owner), lower(name)'),
     db.prepare('SELECT * FROM groups ORDER BY position'),
     db.prepare('SELECT group_id, repo_node_id FROM memberships'),
     db.prepare('SELECT id, at, label, undone FROM changes WHERE undone = 0 ORDER BY id DESC LIMIT 1'),
     db.prepare('SELECT * FROM sync_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1'),
+    db.prepare('SELECT login, type, status FROM accounts ORDER BY lower(login)'),
   ]);
 
-  const sync = syncStatus(githubConfig(env) !== null, lastRun.results[0] as Record<string, any> | undefined);
+  const run = lastRun.results[0] as Record<string, any> | undefined;
+  const sync = syncStatus(githubConfig(env) !== null, run);
+  const rows = repos.results as Record<string, any>[];
+  const user = (run?.user as string | null | undefined) ?? topOwner(rows.map((r) => r.owner as string));
+  const owners = sync.last?.accounts.length ? sync.last.accounts : [...new Set(rows.map((r) => r.owner as string))];
   const state: State = {
     mode: 'admin',
-    owners: sync.last?.accounts.length
-      ? sync.last.accounts
-      : [...new Set((repos.results as Record<string, any>[]).map((r) => r.owner as string))],
-    repos: (repos.results as Record<string, any>[]).map(
+    user,
+    owners: user && owners.includes(user) ? [user, ...owners.filter((o) => o !== user)] : owners,
+    repos: rows.map(
       (r): Repo => ({
         id: r.node_id,
         owner: r.owner,
@@ -221,6 +225,7 @@ async function loadState(env: Env): Promise<State> {
     ),
     undoable: toSummary(undoable.results[0] as Record<string, any> | undefined),
     sync,
+    accounts: accounts.results as unknown as Account[],
   };
   return state;
 }
@@ -237,18 +242,31 @@ async function loadPublicState(env: Env): Promise<State> {
   const status = publicStatuses(s.groups, s.memberships, (id) => isPublic.has(id));
   const groups = s.groups.filter((g) => status.get(g.id) === 'public').map((g) => ({ ...g, hidden: false }));
   const groupIds = new Set(groups.map((g) => g.id));
+  const publicOwners = new Set(repos.map((r) => r.owner));
   return {
     mode: 'public',
-    owners: s.owners,
+    user: s.user,
+    // Only accounts with something to show, but always your own profile.
+    owners: s.owners.filter((o) => o === s.user || publicOwners.has(o)),
     repos,
     groups,
     memberships: s.memberships.filter((m) => groupIds.has(m.groupId) && isPublic.has(m.repoId)),
     undoable: null,
+    accounts: [],
     sync: {
       configured: false,
       last: s.sync.last ? { at: s.sync.last.at, ok: true, repoCount: repos.length, accounts: [], goneCount: 0, error: null } : null,
     },
   };
+}
+
+/** The owner of the most repos (the first, on a tie), or null with no repos. */
+function topOwner(owners: string[]): string | null {
+  const counts = new Map<string, number>();
+  for (const o of owners) counts.set(o, (counts.get(o) ?? 0) + 1);
+  let top: string | null = null;
+  for (const [o, n] of counts) if (top === null || n > counts.get(top)!) top = o;
+  return top;
 }
 
 function syncStatus(configured: boolean, row: Record<string, any> | undefined): SyncStatus {
@@ -271,6 +289,19 @@ app.post('/sync', async (c) => {
   const cfg = githubConfig(c.env);
   if (!cfg) throw fail(400, 'GitHub isn’t connected yet. Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY (see the README).');
   return c.json(await syncRepos(c.env.DB, cfg, 'manual'));
+});
+
+// Include or ignore an account the GitHub App is installed on. Included accounts
+// are synced from the next sync on; an ignored one's repos are hidden by it.
+app.put('/accounts/:login', async (c) => {
+  const body = await readJson(c.req);
+  if (body.status !== 'included' && body.status !== 'ignored') throw fail(400, 'Expected status to be included or ignored.');
+  const { meta } = await c.env.DB
+    .prepare('UPDATE accounts SET status = ? WHERE login = ?')
+    .bind(body.status, c.req.param('login'))
+    .run();
+  if (!meta.changes) throw fail(404, 'No such account.');
+  return c.json({ ok: true });
 });
 
 function toSummary(row: Record<string, any> | undefined): ChangeSummary | null {

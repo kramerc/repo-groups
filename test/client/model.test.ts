@@ -32,7 +32,9 @@ const group = (id: number, parentId: number | null, slug: string, position: numb
 function state(overrides: Partial<State> = {}): State {
   return {
     mode: 'admin',
+    user: 'me',
     owners: ['me'],
+    accounts: [],
     sync: { configured: false, last: null },
     repos: [repo('a'), repo('b'), repo('c'), repo('d')],
     groups: [
@@ -106,6 +108,16 @@ describe('buildModel', () => {
 
   it('lists repos in no group', () => {
     expect(model.ungrouped.map((r) => r.id)).toEqual(['c', 'd']);
+  });
+
+  it('lists the owners that have repos, in the state’s order', () => {
+    const m = buildModel(
+      state({
+        owners: ['me', 'idle-org', 'org'],
+        repos: [{ ...repo('a'), owner: 'org' }, repo('b'), { ...repo('c'), owner: 'stray' }],
+      }),
+    );
+    expect(m.repoOwners).toEqual(['me', 'org', 'stray']);
   });
 
   it('stops following a corrupt parent cycle', () => {

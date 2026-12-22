@@ -1,5 +1,15 @@
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** The site's name, after your personal account: "kramerc’s repos". */
+export const siteTitle = (user: string | null) => (user ? `${user}’s repos` : 'Repos');
+
+/** "a", "a and b", "a, b and c", or "a, b and 3 others" past three names. */
+export function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${plural(names.length - 2, 'other')}`;
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 export function timeAgo(iso: string | null): string {
   if (!iso) return '';
   const secs = (Date.now() - new Date(iso).getTime()) / 1000;

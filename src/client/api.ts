@@ -30,4 +30,5 @@ export const api = {
   undo: () => call<{ label: string }>('POST', '/undo'),
   sync: () =>
     call<{ ok: boolean; repoCount: number; accounts: string[]; goneCount: number; error: string | null }>('POST', '/sync'),
+  setAccount: (login: string, status: 'included' | 'ignored') => call('PUT', `/accounts/${encodeURIComponent(login)}`, { status }),
 };

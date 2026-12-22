@@ -1,11 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isTyping, langColor, plural, timeAgo } from '../../src/client/util';
+import { isTyping, langColor, listNames, plural, siteTitle, timeAgo } from '../../src/client/util';
 
 describe('plural', () => {
   it('adds an s except for one', () => {
     expect(plural(0, 'repo')).toBe('0 repos');
     expect(plural(1, 'repo')).toBe('1 repo');
     expect(plural(2, 'repo')).toBe('2 repos');
+  });
+});
+
+describe('siteTitle', () => {
+  it('names the site after the user, if known', () => {
+    expect(siteTitle('kramerc')).toBe('kramerc’s repos');
+    expect(siteTitle(null)).toBe('Repos');
+  });
+});
+
+describe('listNames', () => {
+  it('joins up to three names and counts the rest', () => {
+    expect(listNames([])).toBe('');
+    expect(listNames(['a'])).toBe('a');
+    expect(listNames(['a', 'b'])).toBe('a and b');
+    expect(listNames(['a', 'b', 'c'])).toBe('a, b and c');
+    expect(listNames(['a', 'b', 'c', 'd'])).toBe('a, b and 2 others');
   });
 });
 

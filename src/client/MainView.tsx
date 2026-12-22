@@ -4,13 +4,15 @@ import { dropKey, useApp } from './ctx';
 import { IconPicker } from './IconPicker';
 import { InlineEdit, NewGroupInput } from './InlineEdit';
 import { EyeOffIcon, FolderIcon } from './Sidebar';
-import { langColor, plural, timeAgo } from './util';
+import { langColor, listNames, plural, timeAgo } from './util';
 
 export const SORT_KEYS = ['updated', 'name', 'stars'] as const;
 export type SortKey = (typeof SORT_KEYS)[number];
 
 export interface ListOptions {
   filter: string;
+  /** Only repos from this account; '' for all of them. */
+  owner: string;
   sort: SortKey;
   includeSubgroups: boolean;
   hideArchived: boolean;
@@ -29,7 +31,6 @@ interface Props {
 export function MainView(props: Props) {
   const { route, model, readOnly } = useApp();
   const { group } = props;
-  const owner = model.state.owners[0];
 
   if (route.kind === 'group' && !group) {
     return (
@@ -57,7 +58,7 @@ export function MainView(props: Props) {
                 ? 'Repos that aren’t in a group.'
                 : 'Repos that aren’t in any group yet. Drag them onto a group in the sidebar, or select some and press M.'
               : readOnly
-                ? `${plural(model.state.repos.length, 'public repo')}${owner ? ` by ${owner}` : ''}, organized into ${plural(model.state.groups.length, 'group')}.`
+                ? `${plural(model.state.repos.length, 'public repo')}${model.repoOwners.length ? ` by ${listNames(model.repoOwners)}` : ''}, organized into ${plural(model.state.groups.length, 'group')}.`
                 : `${plural(model.state.repos.length, 'repo')} across ${plural(model.state.groups.length, 'group')}.`}
           </p>
         </header>
@@ -311,6 +312,16 @@ function Toolbar({ group, repos, options, setOptions, selection, setSelection, f
             <option value="name">Name</option>
             <option value="stars">Stars</option>
           </select>
+          {(model.repoOwners.length > 1 || options.owner) && (
+            <select aria-label="Owner" value={options.owner} onChange={(e) => setOptions({ owner: e.currentTarget.value })}>
+              <option value="">All owners</option>
+              {model.repoOwners.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          )}
           {group && (
             <label class="check">
               <input
@@ -345,6 +356,8 @@ function Toolbar({ group, repos, options, setOptions, selection, setSelection, f
 function RepoList({ group, repos, selection, setSelection }: Props) {
   const { model, beginDrag, endDrag, readOnly } = useApp();
   const last = useRef<number | null>(null);
+  // With repos from one account only, "owner/" on every row is just noise.
+  const showOwner = model.repoOwners.length > 1;
 
   if (!repos.length) {
     const msg = !group ? 'Nothing matches.' : readOnly ? 'No repos directly in this group.' : 'No repos here yet. Drag some in from another view.';
@@ -394,7 +407,7 @@ function RepoList({ group, repos, selection, setSelection }: Props) {
             <div class="repo-main">
               <div class="repo-title">
                 <a href={r.url} target="_blank" rel="noreferrer noopener">
-                  <span class="owner">{r.owner}/</span>
+                  {showOwner && <span class="owner">{r.owner}/</span>}
                   <strong>{r.name}</strong>
                 </a>
                 {r.private && <span class="badge">Private</span>}
