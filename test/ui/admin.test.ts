@@ -72,6 +72,36 @@ describe('admin page', () => {
     expect(repoList().getAllByRole('listitem')).toHaveLength(9);
   });
 
+  it('remembers the sort order and checkboxes, but not the filter, after a refresh', async () => {
+    const sort = () => (screen.getByRole('combobox', { name: 'Sort' }) as HTMLElement & { value: string });
+    const box = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+    const names = () => repoList().getAllByRole('listitem').map((li) => li.querySelector('strong')!.textContent);
+
+    const first = await renderApp({ hash: '#/g/work' });
+    fireEvent.change(sort(), { target: { value: 'name' } });
+    fireEvent.click(box('Include subgroups'));
+    fireEvent.click(box('Hide archived'));
+    const shown = names();
+    fireEvent.input(screen.getByRole('searchbox', { name: 'Filter repos' }), { target: { value: 'zzz' } });
+    await flush();
+    first.unmount();
+
+    const second = await renderApp({ hash: '#/g/work' });
+    expect(sort().value).toBe('name');
+    expect(box('Include subgroups').checked).toBe(true);
+    expect(box('Hide archived').checked).toBe(true);
+    expect(names()).toEqual(shown);
+    fireEvent.click(box('Include subgroups'));
+    fireEvent.click(box('Hide archived'));
+    await flush();
+    second.unmount();
+
+    await renderApp({ hash: '#/g/work' });
+    expect(sort().value).toBe('name');
+    expect(box('Include subgroups').checked).toBe(false);
+    expect(box('Hide archived').checked).toBe(false);
+  });
+
   it('creates a group from the sidebar, and undoes it from the toast', async () => {
     const { db } = await renderApp();
     fireEvent.click(sidebar().getByRole('button', { name: 'New top-level group' }));

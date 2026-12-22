@@ -4,7 +4,7 @@ import { api } from './api';
 import type { Actions, AppContext, DragPayload, DropPos, DropTarget, PaletteMode, Route } from './ctx';
 import { AppCtx, dropKey } from './ctx';
 import type { ListOptions } from './MainView';
-import { MainView } from './MainView';
+import { MainView, SORT_KEYS } from './MainView';
 import { buildModel } from './model';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
@@ -25,13 +25,30 @@ interface Toast {
 }
 
 const COLLAPSED_KEY = 'repo-groups:collapsed';
+const LIST_OPTIONS_KEY = 'repo-groups:list-options';
+
+/** The list options saved in this browser. The filter text isn't saved, so it always starts empty. */
+function loadListOptions(): ListOptions {
+  let saved: Partial<ListOptions> | null = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(LIST_OPTIONS_KEY) || 'null');
+  } catch {
+    // Unreadable: use the defaults.
+  }
+  return {
+    filter: '',
+    sort: SORT_KEYS.find((k) => k === saved?.sort) ?? 'updated',
+    includeSubgroups: saved?.includeSubgroups === true,
+    hideArchived: saved?.hideArchived === true,
+  };
+}
 
 export function App() {
   const [state, setState] = useState<State | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(parseHash);
   const [selection, setSelection] = useState<Set<string>>(new Set());
-  const [options, setOptionsState] = useState<ListOptions>({ filter: '', sort: 'updated', includeSubgroups: false, hideArchived: false });
+  const [options, setOptionsState] = useState<ListOptions>(loadListOptions);
   const [palette, setPalette] = useState<PaletteMode | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [dragging, setDragging] = useState<DragPayload | null>(null);
@@ -109,6 +126,11 @@ export function App() {
   useEffect(() => {
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
   }, [collapsed]);
+
+  const { sort, includeSubgroups, hideArchived } = options;
+  useEffect(() => {
+    localStorage.setItem(LIST_OPTIONS_KEY, JSON.stringify({ sort, includeSubgroups, hideArchived }));
+  }, [sort, includeSubgroups, hideArchived]);
 
   const showToast = (t: Toast) => {
     clearTimeout(toastTimer.current);

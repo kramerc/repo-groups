@@ -6,7 +6,8 @@ import { InlineEdit, NewGroupInput } from './InlineEdit';
 import { EyeOffIcon, FolderIcon } from './Sidebar';
 import { langColor, plural, timeAgo } from './util';
 
-export type SortKey = 'updated' | 'name' | 'stars';
+export const SORT_KEYS = ['updated', 'name', 'stars'] as const;
+export type SortKey = (typeof SORT_KEYS)[number];
 
 export interface ListOptions {
   filter: string;
